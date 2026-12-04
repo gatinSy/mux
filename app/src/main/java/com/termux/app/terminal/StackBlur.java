@@ -20,31 +20,107 @@ public final class StackBlur {
         int height = bitmap.getHeight();
         int[] pixels = new int[width * height];
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
-        blur(pixels, width, height, Math.min(radius, 128));
+        blur(pixels, width, height, Math.min(radius, 128), null);
         bitmap.setPixels(pixels, 0, width, 0, 0, width, height);
     }
 
-    private static void blur(int[] pixels, int width, int height, int radius) {
+    /**
+     * Reusable blur engine for animated content. The scratch buffers are kept between calls so
+     * repeated blurring of the same size does not allocate.
+     */
+    public static final class Blurrer {
+        private int[] mPixels;
+        private int[] mRed;
+        private int[] mGreen;
+        private int[] mBlue;
+        private int[] mMinimum;
+        private int[] mDivLookup;
+        private int[][] mStack;
+        private int mDivSum;
+
+        public void blur(Bitmap bitmap, int radius) {
+            if (radius < 1) return;
+
+            int width = bitmap.getWidth();
+            int height = bitmap.getHeight();
+            int pixelCount = width * height;
+            int clampedRadius = Math.min(radius, 128);
+
+            if (mPixels == null || mPixels.length < pixelCount) {
+                mPixels = new int[pixelCount];
+            }
+
+            bitmap.getPixels(mPixels, 0, width, 0, 0, width, height);
+            blur(mPixels, width, height, clampedRadius, this);
+            bitmap.setPixels(mPixels, 0, width, 0, 0, width, height);
+        }
+
+        private void ensureScratch(int pixelCount, int width, int height, int radius) {
+            if (mRed == null || mRed.length < pixelCount) {
+                mRed = new int[pixelCount];
+                mGreen = new int[pixelCount];
+                mBlue = new int[pixelCount];
+            }
+            int minimumSize = Math.max(width, height);
+            if (mMinimum == null || mMinimum.length < minimumSize) {
+                mMinimum = new int[minimumSize];
+            }
+            int div = radius + radius + 1;
+            if (mStack == null || mStack.length < div) {
+                mStack = new int[div][3];
+            }
+            int divSum = (div + 1) >> 1;
+            divSum *= divSum;
+            int lookupSize = 256 * divSum;
+            if (mDivLookup == null || mDivLookup.length < lookupSize) {
+                mDivLookup = new int[lookupSize];
+                for (int i = 0; i < lookupSize; i++) mDivLookup[i] = i / divSum;
+            }
+        }
+    }
+
+    private static void blur(int[] pixels, int width, int height, int radius, Blurrer scratch) {
         int widthMinusOne = width - 1;
         int heightMinusOne = height - 1;
         int pixelCount = width * height;
         int div = radius + radius + 1;
 
-        int[] red = new int[pixelCount];
-        int[] green = new int[pixelCount];
-        int[] blue = new int[pixelCount];
-        int[] minimum = new int[Math.max(width, height)];
+        int[] red;
+        int[] green;
+        int[] blue;
+        int[] minimum;
+        int[] divLookup;
+        int[][] stack;
 
         int divSum = (div + 1) >> 1;
         divSum *= divSum;
-        int[] divLookup = new int[256 * divSum];
-        for (int i = 0; i < divLookup.length; i++) {
-            divLookup[i] = i / divSum;
+
+        if (scratch != null) {
+            scratch.ensureScratch(pixelCount, width, height, radius);
+            red = scratch.mRed;
+            green = scratch.mGreen;
+            blue = scratch.mBlue;
+            minimum = scratch.mMinimum;
+            divLookup = scratch.mDivLookup;
+            stack = scratch.mStack;
+            if (scratch.mDivSum != divSum) {
+                for (int i = 0; i < divLookup.length; i++) divLookup[i] = i / divSum;
+                scratch.mDivSum = divSum;
+            }
+        } else {
+            red = new int[pixelCount];
+            green = new int[pixelCount];
+            blue = new int[pixelCount];
+            minimum = new int[Math.max(width, height)];
+            divLookup = new int[256 * divSum];
+            for (int i = 0; i < divLookup.length; i++) {
+                divLookup[i] = i / divSum;
+            }
+            stack = new int[div][3];
         }
 
         int yw = 0;
         int yi = 0;
-        int[][] stack = new int[div][3];
         int stackPointer;
         int stackStart;
         int[] sir;

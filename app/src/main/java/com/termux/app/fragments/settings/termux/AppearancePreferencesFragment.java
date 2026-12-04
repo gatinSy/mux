@@ -6,6 +6,9 @@ import android.os.Handler;
 import android.os.Looper;
 
 import androidx.annotation.Keep;
+import androidx.annotation.Nullable;
+import androidx.preference.ListPreference;
+import androidx.preference.Preference;
 import androidx.preference.PreferenceDataStore;
 import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.PreferenceManager;
@@ -17,6 +20,7 @@ import com.termux.app.TermuxActivity;
 import com.termux.app.terminal.TermuxWallpaperUtils;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_APP;
+import com.termux.shared.termux.settings.properties.TermuxAppSharedProperties;
 
 @Keep
 public class AppearancePreferencesFragment extends PreferenceFragmentCompat {
@@ -36,6 +40,15 @@ public class AppearancePreferencesFragment extends PreferenceFragmentCompat {
     private SwitchPreferenceCompat mExtraKeysBlurPreference;
     private SwitchPreferenceCompat mSessionsBlurPreference;
 
+    private SwitchPreferenceCompat mSmoothCursorPreference;
+    private ListPreference mCursorColorPreference;
+    private SeekBarPreference mCursorBlinkRatePreference;
+    private Preference mCursorBlinkRateResetPreference;
+    private SwitchPreferenceCompat mCursorGlowPreference;
+    private SeekBarPreference mCursorGlowIntensityPreference;
+    private SeekBarPreference mCursorGlowRadiusPreference;
+    private SwitchPreferenceCompat mCursorGlowPulsePreference;
+
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         Context context = getContext();
@@ -52,6 +65,15 @@ public class AppearancePreferencesFragment extends PreferenceFragmentCompat {
         mTintIntensityPreference = findPreference(TERMUX_APP.KEY_WALLPAPER_TINT_INTENSITY);
         mExtraKeysBlurPreference = findPreference(TERMUX_APP.KEY_WALLPAPER_BLUR_EXTRA_KEYS);
         mSessionsBlurPreference = findPreference(TERMUX_APP.KEY_WALLPAPER_BLUR_SESSIONS_DRAWER);
+
+        mSmoothCursorPreference = findPreference(TERMUX_APP.KEY_CURSOR_SMOOTH_ENABLED);
+        mCursorColorPreference = findPreference(TERMUX_APP.KEY_CURSOR_COLOR);
+        mCursorBlinkRatePreference = findPreference(TERMUX_APP.KEY_CURSOR_BLINK_RATE);
+        mCursorBlinkRateResetPreference = findPreference("cursor_blink_rate_reset");
+        mCursorGlowPreference = findPreference(TERMUX_APP.KEY_CURSOR_GLOW_ENABLED);
+        mCursorGlowIntensityPreference = findPreference(TERMUX_APP.KEY_CURSOR_GLOW_INTENSITY);
+        mCursorGlowRadiusPreference = findPreference(TERMUX_APP.KEY_CURSOR_GLOW_RADIUS);
+        mCursorGlowPulsePreference = findPreference(TERMUX_APP.KEY_CURSOR_GLOW_PULSE);
 
         if (mWallpaperPreference != null) {
             mWallpaperPreference.setOnPreferenceChangeListener((preference, newValue) -> {
@@ -97,6 +119,69 @@ public class AppearancePreferencesFragment extends PreferenceFragmentCompat {
             });
         }
 
+        if (mSmoothCursorPreference != null) {
+            mSmoothCursorPreference.setOnPreferenceChangeListener((preference, newValue) -> {
+                mHandler.post(this::updateEnabledStates);
+                reloadWallpaper(false);
+                return true;
+            });
+        }
+
+        if (mCursorColorPreference != null) {
+            mCursorColorPreference.setOnPreferenceChangeListener((preference, newValue) -> {
+                reloadWallpaper(false);
+                return true;
+            });
+        }
+
+        if (mCursorBlinkRatePreference != null) {
+            mCursorBlinkRatePreference.setOnPreferenceChangeListener((preference, newValue) -> {
+                reloadWallpaper(true);
+                return true;
+            });
+        }
+
+        if (mCursorBlinkRateResetPreference != null) {
+            mCursorBlinkRateResetPreference.setOnPreferenceClickListener(preference -> {
+                Context context = getContext();
+                if (context == null) return false;
+                int rate = TermuxAppSharedProperties.getProperties().getTerminalCursorBlinkRate();
+                AppearancePreferencesDataStore.getInstance(context).putInt(TERMUX_APP.KEY_CURSOR_BLINK_RATE, rate);
+                if (mCursorBlinkRatePreference != null) mCursorBlinkRatePreference.setValue(rate);
+                reloadWallpaper(false);
+                return true;
+            });
+        }
+
+        if (mCursorGlowPreference != null) {
+            mCursorGlowPreference.setOnPreferenceChangeListener((preference, newValue) -> {
+                mHandler.post(this::updateEnabledStates);
+                reloadWallpaper(false);
+                return true;
+            });
+        }
+
+        if (mCursorGlowIntensityPreference != null) {
+            mCursorGlowIntensityPreference.setOnPreferenceChangeListener((preference, newValue) -> {
+                reloadWallpaper(true);
+                return true;
+            });
+        }
+
+        if (mCursorGlowRadiusPreference != null) {
+            mCursorGlowRadiusPreference.setOnPreferenceChangeListener((preference, newValue) -> {
+                reloadWallpaper(true);
+                return true;
+            });
+        }
+
+        if (mCursorGlowPulsePreference != null) {
+            mCursorGlowPulsePreference.setOnPreferenceChangeListener((preference, newValue) -> {
+                reloadWallpaper(false);
+                return true;
+            });
+        }
+
         updateEnabledStates();
     }
 
@@ -114,8 +199,19 @@ public class AppearancePreferencesFragment extends PreferenceFragmentCompat {
         if (mBlurPreference != null) mBlurPreference.setEnabled(wallpaperAvailable);
         if (mBlurRadiusPreference != null) mBlurRadiusPreference.setEnabled(blurEnabled);
         if (mTintIntensityPreference != null) mTintIntensityPreference.setEnabled(blurEnabled);
-        if (mExtraKeysBlurPreference != null) mExtraKeysBlurPreference.setEnabled(wallpaperAvailable);
-        if (mSessionsBlurPreference != null) mSessionsBlurPreference.setEnabled(wallpaperAvailable);
+        if (mExtraKeysBlurPreference != null) mExtraKeysBlurPreference.setEnabled(true);
+        if (mSessionsBlurPreference != null) mSessionsBlurPreference.setEnabled(true);
+
+        boolean smoothCursorEnabled = mSmoothCursorPreference != null && mSmoothCursorPreference.isChecked();
+        boolean glowEnabled = smoothCursorEnabled && mCursorGlowPreference != null && mCursorGlowPreference.isChecked();
+
+        if (mCursorColorPreference != null) mCursorColorPreference.setEnabled(smoothCursorEnabled);
+        if (mCursorBlinkRatePreference != null) mCursorBlinkRatePreference.setEnabled(smoothCursorEnabled);
+        if (mCursorBlinkRateResetPreference != null) mCursorBlinkRateResetPreference.setEnabled(smoothCursorEnabled);
+        if (mCursorGlowPreference != null) mCursorGlowPreference.setEnabled(smoothCursorEnabled);
+        if (mCursorGlowIntensityPreference != null) mCursorGlowIntensityPreference.setEnabled(glowEnabled);
+        if (mCursorGlowRadiusPreference != null) mCursorGlowRadiusPreference.setEnabled(glowEnabled);
+        if (mCursorGlowPulsePreference != null) mCursorGlowPulsePreference.setEnabled(glowEnabled);
     }
 
     private void reloadWallpaper(boolean debounce) {
@@ -164,6 +260,15 @@ class AppearancePreferencesDataStore extends PreferenceDataStore {
             case TERMUX_APP.KEY_WALLPAPER_BLUR_SESSIONS_DRAWER:
                 mPreferences.setWallpaperSessionsDrawerBlurEnabled(value);
                 break;
+            case TERMUX_APP.KEY_CURSOR_SMOOTH_ENABLED:
+                mPreferences.setSmoothCursorEnabled(value);
+                break;
+            case TERMUX_APP.KEY_CURSOR_GLOW_ENABLED:
+                mPreferences.setCursorGlowEnabled(value);
+                break;
+            case TERMUX_APP.KEY_CURSOR_GLOW_PULSE:
+                mPreferences.setCursorGlowPulseEnabled(value);
+                break;
             default:
                 break;
         }
@@ -182,9 +287,35 @@ class AppearancePreferencesDataStore extends PreferenceDataStore {
                 return mPreferences.isWallpaperExtraKeysBlurEnabled();
             case TERMUX_APP.KEY_WALLPAPER_BLUR_SESSIONS_DRAWER:
                 return mPreferences.isWallpaperSessionsDrawerBlurEnabled();
+            case TERMUX_APP.KEY_CURSOR_SMOOTH_ENABLED:
+                return mPreferences.isSmoothCursorEnabled();
+            case TERMUX_APP.KEY_CURSOR_GLOW_ENABLED:
+                return mPreferences.isCursorGlowEnabled();
+            case TERMUX_APP.KEY_CURSOR_GLOW_PULSE:
+                return mPreferences.isCursorGlowPulseEnabled();
             default:
                 return defValue;
         }
+    }
+
+    @Override
+    public void putString(String key, @Nullable String value) {
+        if (mPreferences == null || key == null) return;
+
+        if (TERMUX_APP.KEY_CURSOR_COLOR.equals(key)) {
+            mPreferences.setCursorColor(value);
+        }
+    }
+
+    @Override
+    @Nullable
+    public String getString(String key, @Nullable String defValue) {
+        if (mPreferences == null || key == null) return defValue;
+
+        if (TERMUX_APP.KEY_CURSOR_COLOR.equals(key)) {
+            return mPreferences.getCursorColor();
+        }
+        return defValue;
     }
 
     @Override
@@ -197,6 +328,15 @@ class AppearancePreferencesDataStore extends PreferenceDataStore {
                 break;
             case TERMUX_APP.KEY_WALLPAPER_TINT_INTENSITY:
                 mPreferences.setWallpaperTintIntensity(value);
+                break;
+            case TERMUX_APP.KEY_CURSOR_BLINK_RATE:
+                mPreferences.setCursorBlinkRate(value);
+                break;
+            case TERMUX_APP.KEY_CURSOR_GLOW_INTENSITY:
+                mPreferences.setCursorGlowIntensity(value);
+                break;
+            case TERMUX_APP.KEY_CURSOR_GLOW_RADIUS:
+                mPreferences.setCursorGlowRadius(value);
                 break;
             default:
                 break;
@@ -212,6 +352,15 @@ class AppearancePreferencesDataStore extends PreferenceDataStore {
                 return mPreferences.getWallpaperBlurRadius();
             case TERMUX_APP.KEY_WALLPAPER_TINT_INTENSITY:
                 return mPreferences.getWallpaperTintIntensity();
+            case TERMUX_APP.KEY_CURSOR_BLINK_RATE: {
+                int stored = mPreferences.getCursorBlinkRate(Integer.MIN_VALUE);
+                if (stored != Integer.MIN_VALUE) return stored;
+                return TermuxAppSharedProperties.getProperties().getTerminalCursorBlinkRate();
+            }
+            case TERMUX_APP.KEY_CURSOR_GLOW_INTENSITY:
+                return mPreferences.getCursorGlowIntensity();
+            case TERMUX_APP.KEY_CURSOR_GLOW_RADIUS:
+                return mPreferences.getCursorGlowRadius();
             default:
                 return defValue;
         }

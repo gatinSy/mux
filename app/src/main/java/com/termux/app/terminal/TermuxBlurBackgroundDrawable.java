@@ -1,10 +1,7 @@
 package com.termux.app.terminal;
 
-import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.ColorFilter;
-import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
@@ -14,91 +11,39 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 /**
- * Draws the region of the blurred wallpaper bitmap that is currently behind a view.
+ * Draws the live blurred content behind the extra keys and sessions drawer.
  *
- * The wallpaper bitmap is aligned with the full activity window, so the source rectangle is
- * computed from the view position in the window on every draw. This keeps the blur aligned with
- * the wallpaper while the soft keyboard resizes the window or the sessions drawer slides.
- *
- * A fixed alpha tint is drawn on top of the blurred region to keep text and button states legible.
+ * The controller captures only the wallpaper and terminal views, never the panel itself, so the
+ * blur follows terminal output, the soft keyboard and the drawer slide.
  */
 public final class TermuxBlurBackgroundDrawable extends Drawable {
 
-    /** Fixed alpha applied over the blurred wallpaper, about 60%. */
-    private static final int TINT_ALPHA = 0x99;
+    public static final int EDGE_NONE = 0;
+    public static final int EDGE_TOP = 1;
+    public static final int EDGE_RIGHT = 2;
 
-    private final TermuxWallpaperView mWallpaperView;
-    private final Paint mBitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
-    private final Paint mTintPaint = new Paint();
-    private final Rect mSourceRect = new Rect();
-    private final Rect mDestinationRect = new Rect();
-    private final int[] mViewLocation = new int[2];
-    private final int[] mWallpaperLocation = new int[2];
+    private final TermuxLiveBlurController mController;
+    private final int mEdge;
 
-    private int mTintColor;
-
-    public TermuxBlurBackgroundDrawable(TermuxWallpaperView wallpaperView) {
-        mWallpaperView = wallpaperView;
-        mTintPaint.setStyle(Paint.Style.FILL);
-    }
-
-    /** Set the surface color. The fixed tint alpha is applied automatically. */
-    public void setTintColor(int color) {
-        mTintColor = (TINT_ALPHA << 24) | (color & 0x00ffffff);
-        invalidateSelf();
+    public TermuxBlurBackgroundDrawable(TermuxLiveBlurController controller, int edge) {
+        mController = controller;
+        mEdge = edge;
     }
 
     @Override
     public void draw(@NonNull Canvas canvas) {
-        Rect bounds = getBounds();
-        int width = bounds.width();
-        int height = bounds.height();
-        if (width <= 0 || height <= 0) return;
-
-        drawBlurredBitmap(canvas, bounds, width, height);
-
-        if (Color.alpha(mTintColor) > 0) {
-            mTintPaint.setColor(mTintColor);
-            canvas.drawRect(bounds, mTintPaint);
-        }
-    }
-
-    private void drawBlurredBitmap(Canvas canvas, Rect bounds, int width, int height) {
-        Bitmap bitmap = mWallpaperView.getPanelBlurBitmap();
-        if (bitmap == null || bitmap.isRecycled()) return;
-
         if (!(getCallback() instanceof View)) return;
-        View view = (View) getCallback();
-
-        view.getLocationInWindow(mViewLocation);
-        mWallpaperView.getLocationInWindow(mWallpaperLocation);
-
-        int left = bounds.left + mViewLocation[0] - mWallpaperLocation[0] - mWallpaperView.getWallpaperLeft();
-        int top = bounds.top + mViewLocation[1] - mWallpaperLocation[1] - mWallpaperView.getWallpaperTop();
-        int right = left + width;
-        int bottom = top + height;
-
-        mSourceRect.set(left, top, right, bottom);
-        if (!mSourceRect.intersect(0, 0, bitmap.getWidth(), bitmap.getHeight())) return;
-
-        int destinationLeft = bounds.left + (mSourceRect.left - left);
-        int destinationTop = bounds.top + (mSourceRect.top - top);
-        mDestinationRect.set(destinationLeft, destinationTop,
-            destinationLeft + mSourceRect.width(), destinationTop + mSourceRect.height());
-
-        canvas.drawBitmap(bitmap, mSourceRect, mDestinationRect, mBitmapPaint);
+        mController.draw(canvas, (View) getCallback(), getBounds(), mEdge);
     }
 
     @Override
     public void setAlpha(int alpha) {
-        mBitmapPaint.setAlpha(alpha);
-        invalidateSelf();
+        // The blur and tint are rendered by the controller.
     }
 
     @Override
     public void setColorFilter(@Nullable ColorFilter colorFilter) {
-        mBitmapPaint.setColorFilter(colorFilter);
-        invalidateSelf();
+        // The blur and tint are rendered by the controller.
     }
 
     @Override

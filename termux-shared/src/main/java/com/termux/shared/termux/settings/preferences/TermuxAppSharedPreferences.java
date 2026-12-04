@@ -288,6 +288,71 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_WALLPAPER_BLUR_SESSIONS_DRAWER, value, false);
     }
 
+    public boolean isSmoothCursorEnabled() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_CURSOR_SMOOTH_ENABLED, TERMUX_APP.DEFAULT_VALUE_CURSOR_SMOOTH_ENABLED);
+    }
+
+    public void setSmoothCursorEnabled(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_CURSOR_SMOOTH_ENABLED, value, false);
+    }
+
+    public String getCursorColor() {
+        return SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_CURSOR_COLOR, TERMUX_APP.DEFAULT_VALUE_CURSOR_COLOR, false);
+    }
+
+    public void setCursorColor(String value) {
+        SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_APP.KEY_CURSOR_COLOR, value, false);
+    }
+
+    public int getCursorBlinkRate() {
+        return SharedPreferenceUtils.getInt(mSharedPreferences, TERMUX_APP.KEY_CURSOR_BLINK_RATE, TERMUX_APP.DEFAULT_VALUE_CURSOR_BLINK_RATE);
+    }
+
+    public int getCursorBlinkRate(int defaultValue) {
+        return SharedPreferenceUtils.getInt(mSharedPreferences, TERMUX_APP.KEY_CURSOR_BLINK_RATE, defaultValue);
+    }
+
+    public void setCursorBlinkRate(int value) {
+        SharedPreferenceUtils.setInt(mSharedPreferences, TERMUX_APP.KEY_CURSOR_BLINK_RATE,
+            Math.min(TERMUX_APP.MAX_VALUE_CURSOR_BLINK_RATE, Math.max(TERMUX_APP.MIN_VALUE_CURSOR_BLINK_RATE, value)), false);
+    }
+
+    public boolean isCursorGlowEnabled() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_CURSOR_GLOW_ENABLED, TERMUX_APP.DEFAULT_VALUE_CURSOR_GLOW_ENABLED);
+    }
+
+    public void setCursorGlowEnabled(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_CURSOR_GLOW_ENABLED, value, false);
+    }
+
+    public int getCursorGlowIntensity() {
+        int value = SharedPreferenceUtils.getInt(mSharedPreferences, TERMUX_APP.KEY_CURSOR_GLOW_INTENSITY, TERMUX_APP.DEFAULT_VALUE_CURSOR_GLOW_INTENSITY);
+        return Math.min(100, Math.max(0, value));
+    }
+
+    public void setCursorGlowIntensity(int value) {
+        SharedPreferenceUtils.setInt(mSharedPreferences, TERMUX_APP.KEY_CURSOR_GLOW_INTENSITY,
+            Math.min(100, Math.max(0, value)), false);
+    }
+
+    public int getCursorGlowRadius() {
+        int value = SharedPreferenceUtils.getInt(mSharedPreferences, TERMUX_APP.KEY_CURSOR_GLOW_RADIUS, TERMUX_APP.DEFAULT_VALUE_CURSOR_GLOW_RADIUS);
+        return Math.min(TERMUX_APP.MAX_VALUE_CURSOR_GLOW_RADIUS, Math.max(TERMUX_APP.MIN_VALUE_CURSOR_GLOW_RADIUS, value));
+    }
+
+    public void setCursorGlowRadius(int value) {
+        SharedPreferenceUtils.setInt(mSharedPreferences, TERMUX_APP.KEY_CURSOR_GLOW_RADIUS,
+            Math.min(TERMUX_APP.MAX_VALUE_CURSOR_GLOW_RADIUS, Math.max(TERMUX_APP.MIN_VALUE_CURSOR_GLOW_RADIUS, value)), false);
+    }
+
+    public boolean isCursorGlowPulseEnabled() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_CURSOR_GLOW_PULSE, TERMUX_APP.DEFAULT_VALUE_CURSOR_GLOW_PULSE);
+    }
+
+    public void setCursorGlowPulseEnabled(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_CURSOR_GLOW_PULSE, value, false);
+    }
+
     /** Migrate legacy wallpaper preferences and clamp values that are out of range. */
     private void migrateWallpaperPreferences() {
         try {

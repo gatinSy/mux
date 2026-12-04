@@ -7,11 +7,19 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RadialGradient;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.Choreographer;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -38,8 +46,12 @@ import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 
 import com.termux.terminal.KeyHandler;
+import com.termux.terminal.TerminalBuffer;
 import com.termux.terminal.TerminalEmulator;
+import com.termux.terminal.TerminalRow;
 import com.termux.terminal.TerminalSession;
+import com.termux.terminal.TextStyle;
+import com.termux.terminal.WcWidth;
 import com.termux.view.textselection.TextSelectionCursorController;
 
 /** View displaying and interacting with a {@link TerminalSession}. */
@@ -57,6 +69,13 @@ public final class TerminalView extends View {
 
     public TerminalViewClient mClient;
 
+    /** Receives a callback whenever the terminal content is invalidated. */
+    public interface OnInvalidateListener {
+        void onTerminalViewInvalidated();
+    }
+
+    private OnInvalidateListener mOnInvalidateListener;
+
     private TextSelectionCursorController mTextSelectionCursorController;
 
     private Handler mTerminalCursorBlinkerHandler;
@@ -65,6 +84,45 @@ public final class TerminalView extends View {
     private boolean mCursorInvisibleIgnoreOnce;
     public static final int TERMINAL_CURSOR_BLINK_RATE_MIN = 100;
     public static final int TERMINAL_CURSOR_BLINK_RATE_MAX = 2000;
+
+    private static final float SMOOTH_CURSOR_LONG_DURATION_SECONDS = 0.13f;
+    private static final float SMOOTH_CURSOR_SHORT_DURATION_SECONDS = 0.04f;
+    private static final float SMOOTH_CURSOR_TRAIL_SIZE = 0.7f;
+    private static final float SMOOTH_CURSOR_SNAP_DISTANCE_PX = 0.5f;
+
+    private boolean mSmoothCursorEnabled;
+    private int mSmoothCursorColor = Color.WHITE;
+    private int mSmoothCursorBlinkRate;
+    private boolean mSmoothCursorGlowEnabled;
+    private int mSmoothCursorGlowIntensity;
+    private float mSmoothCursorGlowRadius;
+
+    private final float[] mSmoothCursorCorners = new float[8];
+    private final float[] mSmoothCursorTargets = new float[8];
+    private final float[] mSmoothCursorCornerTaus = new float[4];
+    private final Path mSmoothCursorPath = new Path();
+    private final Paint mSmoothCursorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint mSmoothCursorGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF mSmoothCursorBounds = new RectF();
+    private final Rect mSmoothCursorDirtyRect = new Rect();
+    private final Rect mSmoothCursorOldDirtyRect = new Rect();
+
+    private boolean mSmoothCursorTargetValid;
+    private boolean mSmoothCursorMoving;
+    private int mSmoothCursorLastRow = -1;
+    private int mSmoothCursorLastCol = -1;
+    private int mSmoothCursorLastStyle = -1;
+    private int mSmoothCursorLastTopRow = Integer.MIN_VALUE;
+    private long mSmoothCursorLastFrameNanos;
+    private float mSmoothCursorBlinkPhase;
+    private float mSmoothCursorVisibility = 1.f;
+    private boolean mSmoothCursorFrameScheduled;
+    private boolean mSmoothCursorGlowPulse;
+    private RadialGradient mSmoothCursorGlowGradient;
+    private int mSmoothCursorGlowGradientColor;
+    private float mSmoothCursorGlowGradientRadius;
+
+    private final Choreographer.FrameCallback mSmoothCursorFrameCallback = this::onSmoothCursorFrame;
 
     /** The top row of text to display. Ranges from -activeTranscriptRows to 0. */
     int mTopRow;
@@ -269,6 +327,33 @@ public final class TerminalView extends View {
      */
     public void setTerminalViewClient(TerminalViewClient client) {
         this.mClient = client;
+    }
+
+    /** Set the listener notified whenever the terminal content is invalidated. */
+    public void setOnInvalidateListener(@Nullable OnInvalidateListener listener) {
+        mOnInvalidateListener = listener;
+    }
+
+    @Override
+    public void invalidate() {
+        super.invalidate();
+        notifyInvalidated();
+    }
+
+    @Override
+    public void invalidate(Rect dirty) {
+        super.invalidate(dirty);
+        notifyInvalidated();
+    }
+
+    @Override
+    public void invalidate(int l, int t, int r, int b) {
+        super.invalidate(l, t, r, b);
+        notifyInvalidated();
+    }
+
+    private void notifyInvalidated() {
+        if (mOnInvalidateListener != null) mOnInvalidateListener.onTerminalViewInvalidated();
     }
 
     /**
@@ -983,9 +1068,9 @@ public final class TerminalView extends View {
 
     /** Check if the terminal size in rows and columns should be updated. */
     public void updateSize() {
-        int viewWidth = getWidth();
-        int viewHeight = getHeight();
-        if (viewWidth == 0 || viewHeight == 0 || mTermSession == null) return;
+        int viewWidth = getWidth() - getPaddingLeft() - getPaddingRight();
+        int viewHeight = getHeight() - getPaddingTop() - getPaddingBottom();
+        if (viewWidth <= 0 || viewHeight <= 0 || mTermSession == null) return;
 
         // Set to 80 and 24 if you want to enable vttest.
         int newColumns = Math.max(4, (int) (viewWidth / mRenderer.mFontWidth));
@@ -1029,7 +1114,17 @@ public final class TerminalView extends View {
                 mTextSelectionCursorController.getSelectors(sel);
             }
 
-            mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
+            mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3],
+                !mSmoothCursorEnabled);
+
+            if (mSmoothCursorEnabled) {
+                boolean targetChanged = updateSmoothCursorTarget(true);
+                drawSmoothCursor(canvas);
+                if (targetChanged || mSmoothCursorMoving || mSmoothCursorBlinkRate > 0
+                    || (mSmoothCursorGlowEnabled && mSmoothCursorGlowPulse)) {
+                    scheduleSmoothCursorFrame();
+                }
+            }
 
             // render the text selection handles
             renderTextSelection();
@@ -1202,6 +1297,407 @@ public final class TerminalView extends View {
 
 
 
+    /** Enable or disable the animated smooth cursor. */
+    public void setSmoothCursorEnabled(boolean enabled) {
+        if (mSmoothCursorEnabled == enabled) return;
+
+        mSmoothCursorEnabled = enabled;
+        mSmoothCursorTargetValid = false;
+        mSmoothCursorMoving = false;
+        mSmoothCursorLastRow = -1;
+        mSmoothCursorLastCol = -1;
+        mSmoothCursorLastStyle = -1;
+        mSmoothCursorLastTopRow = Integer.MIN_VALUE;
+
+        if (!enabled) {
+            stopSmoothCursorFrame();
+        } else {
+            scheduleSmoothCursorFrame();
+        }
+
+        invalidate();
+    }
+
+    /** Set the cursor color used by the animated cursor. */
+    public void setSmoothCursorColor(int color) {
+        color |= 0xff000000;
+        if (mSmoothCursorColor == color) return;
+        mSmoothCursorColor = color;
+        mSmoothCursorGlowGradient = null;
+        invalidateSmoothCursor();
+    }
+
+    /** Set the cursor blink rate in milliseconds. A value of 0 disables blinking. */
+    public void setSmoothCursorBlinkRate(int blinkRate) {
+        int value = Math.max(0, blinkRate);
+        if (mSmoothCursorBlinkRate == value) return;
+        mSmoothCursorBlinkRate = value;
+        mSmoothCursorBlinkPhase = 0.f;
+        mSmoothCursorVisibility = 1.f;
+        if (mSmoothCursorEnabled) scheduleSmoothCursorFrame();
+        invalidateSmoothCursor();
+    }
+
+    /** Enable or disable the cursor glow. */
+    public void setSmoothCursorGlowEnabled(boolean enabled) {
+        if (mSmoothCursorGlowEnabled == enabled) return;
+        mSmoothCursorGlowEnabled = enabled;
+        if (mSmoothCursorEnabled) scheduleSmoothCursorFrame();
+        invalidateSmoothCursor();
+    }
+
+    /** Set the cursor glow intensity from 0 to 100. */
+    public void setSmoothCursorGlowIntensity(int intensity) {
+        int value = Math.min(100, Math.max(0, intensity));
+        if (mSmoothCursorGlowIntensity == value) return;
+        mSmoothCursorGlowIntensity = value;
+        invalidateSmoothCursor();
+    }
+
+    /** Set the cursor glow radius in pixels. */
+    public void setSmoothCursorGlowRadius(float radius) {
+        float value = Math.max(0.f, radius);
+        if (mSmoothCursorGlowRadius == value) return;
+        mSmoothCursorGlowRadius = value;
+        mSmoothCursorGlowGradient = null;
+        invalidateSmoothCursor();
+    }
+
+    /** Enable or disable the cursor glow pulse. */
+    public void setSmoothCursorGlowPulse(boolean enabled) {
+        if (mSmoothCursorGlowPulse == enabled) return;
+        mSmoothCursorGlowPulse = enabled;
+        if (mSmoothCursorEnabled) scheduleSmoothCursorFrame();
+        invalidateSmoothCursor();
+    }
+
+    private boolean updateSmoothCursorTarget(boolean animate) {
+        if (mEmulator == null || !mEmulator.isCursorEnabled() || mRenderer == null) {
+            boolean hadTarget = mSmoothCursorTargetValid;
+            mSmoothCursorTargetValid = false;
+            mSmoothCursorMoving = false;
+            return hadTarget;
+        }
+
+        final int row = mEmulator.getCursorRow();
+        final int col = mEmulator.getCursorCol();
+        final int style = mEmulator.getCursorStyle();
+        if (mSmoothCursorTargetValid && row == mSmoothCursorLastRow && col == mSmoothCursorLastCol
+            && style == mSmoothCursorLastStyle && mTopRow == mSmoothCursorLastTopRow) {
+            return false;
+        }
+
+        computeSmoothCursorTarget(row, col, style);
+
+        final float spacing = mRenderer.mFontLineSpacing;
+        final float fontWidth = mRenderer.mFontWidth;
+        final boolean hadTarget = mSmoothCursorTargetValid;
+        final float currentCenterX = (mSmoothCursorCorners[0] + mSmoothCursorCorners[2]) * 0.5f;
+        final float currentCenterY = (mSmoothCursorCorners[1] + mSmoothCursorCorners[5]) * 0.5f;
+        final float targetCenterX = (mSmoothCursorTargets[0] + mSmoothCursorTargets[2]) * 0.5f;
+        final float targetCenterY = (mSmoothCursorTargets[1] + mSmoothCursorTargets[5]) * 0.5f;
+        final float dx = targetCenterX - currentCenterX;
+        final float dy = targetCenterY - currentCenterY;
+        final boolean largeJump = Math.abs(dy) > spacing * 8f || Math.abs(dx) > fontWidth * 40f;
+
+        if (!hadTarget || !animate || largeJump) {
+            System.arraycopy(mSmoothCursorTargets, 0, mSmoothCursorCorners, 0, mSmoothCursorCorners.length);
+            mSmoothCursorMoving = false;
+        } else {
+            startSmoothCursorMovement(dx, dy);
+        }
+
+        mSmoothCursorLastRow = row;
+        mSmoothCursorLastCol = col;
+        mSmoothCursorLastStyle = style;
+        mSmoothCursorLastTopRow = mTopRow;
+        mSmoothCursorTargetValid = true;
+        mSmoothCursorBlinkPhase = 0.f;
+        mSmoothCursorVisibility = 1.f;
+        return true;
+    }
+
+    private void computeSmoothCursorTarget(int row, int col, int style) {
+        final float fontWidth = mRenderer.mFontWidth;
+        final float spacing = mRenderer.mFontLineSpacing;
+        final int columns = getCursorCellColumns(row, col);
+
+        float left = col * fontWidth;
+        float right = left + columns * fontWidth;
+        float top = (row - mTopRow) * spacing + mRenderer.mFontLineSpacingAndAscent;
+        float bottom = top + spacing;
+
+        if (style == TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR) {
+            right = left + fontWidth / 4.f;
+        } else if (style == TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE) {
+            top = bottom - spacing / 4.f;
+        }
+
+        mSmoothCursorTargets[0] = left;
+        mSmoothCursorTargets[1] = top;
+        mSmoothCursorTargets[2] = right;
+        mSmoothCursorTargets[3] = top;
+        mSmoothCursorTargets[4] = right;
+        mSmoothCursorTargets[5] = bottom;
+        mSmoothCursorTargets[6] = left;
+        mSmoothCursorTargets[7] = bottom;
+    }
+
+    private void startSmoothCursorMovement(float dx, float dy) {
+        final float spacing = mRenderer.mFontLineSpacing;
+        final float fontWidth = mRenderer.mFontWidth;
+        final boolean shortMove = Math.abs(dy) <= spacing * 0.5f && Math.abs(dx) <= fontWidth * 1.5f;
+        final float duration = shortMove ? SMOOTH_CURSOR_SHORT_DURATION_SECONDS : SMOOTH_CURSOR_LONG_DURATION_SECONDS;
+
+        final float targetCenterX = (mSmoothCursorTargets[0] + mSmoothCursorTargets[2]) * 0.5f;
+        final float targetCenterY = (mSmoothCursorTargets[1] + mSmoothCursorTargets[5]) * 0.5f;
+        final float distance = (float) Math.hypot(dx, dy);
+
+        for (int i = 0; i < 4; i++) {
+            float offsetX = mSmoothCursorTargets[i * 2] - targetCenterX;
+            float offsetY = mSmoothCursorTargets[i * 2 + 1] - targetCenterY;
+            float offsetLength = (float) Math.hypot(offsetX, offsetY);
+            float alignment = distance > 0.f && offsetLength > 0.f
+                ? (offsetX * dx + offsetY * dy) / (distance * offsetLength) : 0.f;
+            float cornerDuration = duration * (1.f - SMOOTH_CURSOR_TRAIL_SIZE * ((alignment + 1.f) * 0.5f));
+            mSmoothCursorCornerTaus[i] = Math.max(0.004f, cornerDuration / 3.f);
+        }
+
+        mSmoothCursorMoving = true;
+        mSmoothCursorLastFrameNanos = 0L;
+    }
+
+    private void onSmoothCursorFrame(long frameTimeNanos) {
+        mSmoothCursorFrameScheduled = false;
+        if (!mSmoothCursorEnabled || !isAttachedToWindow()) return;
+
+        float deltaSeconds = mSmoothCursorLastFrameNanos == 0L ? 0.f
+            : (frameTimeNanos - mSmoothCursorLastFrameNanos) / 1_000_000_000.f;
+        mSmoothCursorLastFrameNanos = frameTimeNanos;
+        deltaSeconds = Math.min(0.05f, Math.max(0.f, deltaSeconds));
+
+        updateSmoothCursorTarget(true);
+
+        boolean needsFrame = false;
+        if (mSmoothCursorMoving) {
+            boolean allSnapped = true;
+            for (int i = 0; i < 4; i++) {
+                for (int axis = 0; axis < 2; axis++) {
+                    int index = i * 2 + axis;
+                    float current = mSmoothCursorCorners[index];
+                    float target = mSmoothCursorTargets[index];
+                    float difference = target - current;
+                    if (Math.abs(difference) > SMOOTH_CURSOR_SNAP_DISTANCE_PX) {
+                        float factor = 1.f - (float) Math.exp(-deltaSeconds / mSmoothCursorCornerTaus[i]);
+                        mSmoothCursorCorners[index] = current + difference * factor;
+                        allSnapped = false;
+                    } else {
+                        mSmoothCursorCorners[index] = target;
+                    }
+                }
+            }
+
+            if (allSnapped) {
+                mSmoothCursorMoving = false;
+                mSmoothCursorBlinkPhase = 0.f;
+            }
+            mSmoothCursorVisibility = 1.f;
+            needsFrame = true;
+        } else if (mSmoothCursorBlinkRate > 0) {
+            mSmoothCursorBlinkPhase += deltaSeconds;
+            float period = mSmoothCursorBlinkRate * 2.f / 1000.f;
+            float wave = 0.5f + 0.5f * (float) Math.cos(2.0 * Math.PI * mSmoothCursorBlinkPhase / period);
+            mSmoothCursorVisibility = wave * wave * (3.f - 2.f * wave);
+            needsFrame = true;
+        } else {
+            mSmoothCursorVisibility = 1.f;
+        }
+
+        if (mSmoothCursorGlowEnabled && mSmoothCursorGlowPulse) needsFrame = true;
+
+        invalidateSmoothCursor();
+        if (needsFrame) scheduleSmoothCursorFrame();
+    }
+
+    private void scheduleSmoothCursorFrame() {
+        if (mSmoothCursorFrameScheduled || !mSmoothCursorEnabled || !isAttachedToWindow()) return;
+        mSmoothCursorFrameScheduled = true;
+        Choreographer.getInstance().postFrameCallback(mSmoothCursorFrameCallback);
+    }
+
+    private void stopSmoothCursorFrame() {
+        if (mSmoothCursorFrameScheduled) {
+            Choreographer.getInstance().removeFrameCallback(mSmoothCursorFrameCallback);
+            mSmoothCursorFrameScheduled = false;
+        }
+        mSmoothCursorLastFrameNanos = 0L;
+    }
+
+    private void invalidateSmoothCursor() {
+        if (!mSmoothCursorTargetValid) return;
+
+        updateSmoothCursorBounds();
+        mSmoothCursorDirtyRect.set(
+            (int) Math.floor(mSmoothCursorBounds.left) - 2,
+            (int) Math.floor(mSmoothCursorBounds.top) - 2,
+            (int) Math.ceil(mSmoothCursorBounds.right) + 2,
+            (int) Math.ceil(mSmoothCursorBounds.bottom) + 2);
+
+        if (mSmoothCursorGlowEnabled && mSmoothCursorGlowRadius > 0.f) {
+            float glowRadius = mSmoothCursorGlowRadius * 1.15f;
+            mSmoothCursorDirtyRect.union(
+                (int) Math.floor(mSmoothCursorBounds.centerX() - glowRadius),
+                (int) Math.floor(mSmoothCursorBounds.centerY() - glowRadius),
+                (int) Math.ceil(mSmoothCursorBounds.centerX() + glowRadius),
+                (int) Math.ceil(mSmoothCursorBounds.centerY() + glowRadius));
+        }
+
+        mSmoothCursorDirtyRect.union(mSmoothCursorOldDirtyRect);
+        mSmoothCursorOldDirtyRect.set(mSmoothCursorDirtyRect);
+        invalidate(mSmoothCursorDirtyRect);
+    }
+
+    private void updateSmoothCursorBounds() {
+        float minX = Float.MAX_VALUE;
+        float minY = Float.MAX_VALUE;
+        float maxX = -Float.MAX_VALUE;
+        float maxY = -Float.MAX_VALUE;
+        for (int i = 0; i < 4; i++) {
+            float x = mSmoothCursorCorners[i * 2];
+            float y = mSmoothCursorCorners[i * 2 + 1];
+            minX = Math.min(minX, x);
+            minY = Math.min(minY, y);
+            maxX = Math.max(maxX, x);
+            maxY = Math.max(maxY, y);
+        }
+        mSmoothCursorBounds.set(minX, minY, maxX, maxY);
+    }
+
+    private void drawSmoothCursor(Canvas canvas) {
+        if (!mSmoothCursorTargetValid || mEmulator == null || !mEmulator.isCursorEnabled()) return;
+        if (mSmoothCursorVisibility <= 0.01f) return;
+
+        updateSmoothCursorBounds();
+
+        int alpha = Math.round(255.f * mSmoothCursorVisibility);
+        if (mSmoothCursorGlowEnabled && mSmoothCursorGlowRadius > 0.f) drawSmoothCursorGlow(canvas, alpha);
+
+        mSmoothCursorPath.reset();
+        mSmoothCursorPath.moveTo(mSmoothCursorCorners[0], mSmoothCursorCorners[1]);
+        mSmoothCursorPath.lineTo(mSmoothCursorCorners[2], mSmoothCursorCorners[3]);
+        mSmoothCursorPath.lineTo(mSmoothCursorCorners[4], mSmoothCursorCorners[5]);
+        mSmoothCursorPath.lineTo(mSmoothCursorCorners[6], mSmoothCursorCorners[7]);
+        mSmoothCursorPath.close();
+
+        mSmoothCursorPaint.setColor((alpha << 24) | (mSmoothCursorColor & 0x00ffffff));
+        canvas.drawPath(mSmoothCursorPath, mSmoothCursorPaint);
+
+        if (mEmulator.getCursorStyle() == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK) {
+            drawSmoothCursorText(canvas);
+        }
+    }
+
+    private void drawSmoothCursorGlow(Canvas canvas, int cursorAlpha) {
+        ensureSmoothCursorGlowGradient();
+
+        float wave = 0.5f;
+        if (mSmoothCursorGlowPulse) {
+            long now = SystemClock.uptimeMillis();
+            wave = 0.5f + 0.5f * (float) Math.sin(2.0 * Math.PI * (now % 2000L) / 2000.0);
+        }
+
+        float radiusScale = mSmoothCursorGlowPulse ? 0.9f + 0.2f * wave : 1.f;
+        float intensityScale = mSmoothCursorGlowPulse ? 0.75f + 0.25f * wave : 1.f;
+        int alpha = Math.round(200.f * (mSmoothCursorGlowIntensity / 100.f) * intensityScale
+            * (cursorAlpha / 255.f));
+
+        if (alpha <= 0) return;
+
+        mSmoothCursorGlowPaint.setAlpha(alpha);
+        canvas.save();
+        canvas.clipRect(0, 0, getWidth(), Math.max(0, getHeight() - getPaddingBottom()));
+        canvas.translate(mSmoothCursorBounds.centerX(), mSmoothCursorBounds.centerY());
+        if (radiusScale != 1.f) canvas.scale(radiusScale, radiusScale);
+        canvas.drawCircle(0.f, 0.f, mSmoothCursorGlowRadius, mSmoothCursorGlowPaint);
+        canvas.restore();
+    }
+
+    private void ensureSmoothCursorGlowGradient() {
+        if (mSmoothCursorGlowGradient != null
+            && mSmoothCursorGlowGradientColor == mSmoothCursorColor
+            && mSmoothCursorGlowGradientRadius == mSmoothCursorGlowRadius) {
+            return;
+        }
+
+        int color = mSmoothCursorColor | 0xff000000;
+        int transparent = color & 0x00ffffff;
+        mSmoothCursorGlowGradient = new RadialGradient(0.f, 0.f, mSmoothCursorGlowRadius,
+            new int[]{color, transparent}, new float[]{0.f, 1.f}, Shader.TileMode.CLAMP);
+        mSmoothCursorGlowGradientColor = mSmoothCursorColor;
+        mSmoothCursorGlowGradientRadius = mSmoothCursorGlowRadius;
+        mSmoothCursorGlowPaint.setShader(mSmoothCursorGlowGradient);
+    }
+
+    private void drawSmoothCursorText(Canvas canvas) {
+        final float spacing = mRenderer.mFontLineSpacing;
+        final float offset = mRenderer.mFontLineSpacingAndAscent;
+        final float fontWidth = mRenderer.mFontWidth;
+        final int columns = mEmulator.mColumns;
+        final int rows = mEmulator.mRows;
+
+        int firstRow = (int) Math.floor((mSmoothCursorBounds.top - offset) / spacing) + mTopRow;
+        int lastRow = (int) Math.floor((mSmoothCursorBounds.bottom - offset) / spacing) + mTopRow;
+        int firstColumn = (int) Math.floor(mSmoothCursorBounds.left / fontWidth);
+        int lastColumn = (int) Math.ceil(mSmoothCursorBounds.right / fontWidth) - 1;
+
+        firstRow = Math.max(0, firstRow);
+        lastRow = Math.min(rows - 1, lastRow);
+        firstColumn = Math.max(0, firstColumn);
+        lastColumn = Math.min(columns - 1, lastColumn);
+        if (firstRow > lastRow || firstColumn > lastColumn) return;
+
+        TerminalBuffer screen = mEmulator.getScreen();
+        int[] palette = mEmulator.mColors.mCurrentColors;
+
+        canvas.save();
+        canvas.clipPath(mSmoothCursorPath);
+        for (int row = firstRow; row <= lastRow; row++) {
+            TerminalRow lineObject = screen.allocateFullLineIfNecessary(screen.externalToInternalRow(row));
+            for (int column = firstColumn; column <= lastColumn; ) {
+                long style = lineObject.getStyle(column);
+                int background = TextStyle.decodeBackColor(style);
+                if ((background & 0xff000000) != 0xff000000) {
+                    if (background >= 0 && background < palette.length) background = palette[background];
+                    else background = palette[TextStyle.COLOR_INDEX_BACKGROUND];
+                }
+                int consumed = mRenderer.drawCellText(canvas, mEmulator, mTopRow, row, column, background);
+                column += Math.max(1, consumed);
+            }
+        }
+        canvas.restore();
+    }
+
+    private int getCursorCellColumns(int row, int column) {
+        TerminalBuffer screen = mEmulator.getScreen();
+        TerminalRow lineObject = screen.allocateFullLineIfNecessary(screen.externalToInternalRow(row));
+        char[] line = lineObject.mText;
+        int charsUsed = lineObject.getSpaceUsed();
+        int charIndex = 0;
+        int currentColumn = 0;
+        while (currentColumn <= column && charIndex < charsUsed) {
+            char charAtIndex = line[charIndex];
+            boolean highSurrogate = Character.isHighSurrogate(charAtIndex);
+            int codePoint = highSurrogate && charIndex + 1 < charsUsed
+                ? Character.toCodePoint(charAtIndex, line[charIndex + 1]) : charAtIndex;
+            int width = WcWidth.width(codePoint);
+            if (width <= 0) width = 1;
+            if (currentColumn == column) return width;
+            currentColumn += width;
+            charIndex += highSurrogate ? 2 : 1;
+        }
+        return 1;
+    }
+
     /**
      * Set terminal cursor blinker rate. It must be between {@link #TERMINAL_CURSOR_BLINK_RATE_MIN}
      * and {@link #TERMINAL_CURSOR_BLINK_RATE_MAX}, otherwise it will be disabled.
@@ -1288,6 +1784,13 @@ public final class TerminalView extends View {
         stopTerminalCursorBlinker();
 
         if (mEmulator == null) return;
+
+        if (mSmoothCursorEnabled) {
+            mEmulator.setCursorBlinkingEnabled(false);
+            if (start) scheduleSmoothCursorFrame();
+            else stopSmoothCursorFrame();
+            return;
+        }
 
         mEmulator.setCursorBlinkingEnabled(false);
 
@@ -1457,11 +1960,15 @@ public final class TerminalView extends View {
         if (mTextSelectionCursorController != null) {
             getViewTreeObserver().addOnTouchModeChangeListener(mTextSelectionCursorController);
         }
+
+        if (mSmoothCursorEnabled) scheduleSmoothCursorFrame();
     }
 
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+
+        stopSmoothCursorFrame();
 
         if (mTextSelectionCursorController != null) {
             // Might solve the following exception

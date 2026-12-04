@@ -218,6 +218,56 @@ public final class TermuxPreferenceConstants {
         public static final String KEY_WALLPAPER_BLUR_SESSIONS_DRAWER = "wallpaper_blur_sessions_drawer";
         public static final boolean DEFAULT_VALUE_WALLPAPER_BLUR_SESSIONS_DRAWER = false;
 
+        /**
+         * Defines the key for whether the animated smooth cursor is enabled.
+         */
+        public static final String KEY_CURSOR_SMOOTH_ENABLED = "cursor_smooth_enabled";
+        public static final boolean DEFAULT_VALUE_CURSOR_SMOOTH_ENABLED = false;
+
+        /**
+         * Defines the key for the cursor color. One of {@link #VALUE_CURSOR_COLOR_WHITE} or
+         * {@link #VALUE_CURSOR_COLOR_FOREGROUND}.
+         */
+        public static final String KEY_CURSOR_COLOR = "cursor_color";
+        public static final String DEFAULT_VALUE_CURSOR_COLOR = "white";
+        public static final String VALUE_CURSOR_COLOR_WHITE = "white";
+        public static final String VALUE_CURSOR_COLOR_FOREGROUND = "foreground";
+
+        /**
+         * Defines the key for the smooth cursor blink rate in milliseconds. A value below 0 means
+         * the value from {@code termux.properties} should be used.
+         */
+        public static final String KEY_CURSOR_BLINK_RATE = "cursor_blink_rate";
+        public static final int DEFAULT_VALUE_CURSOR_BLINK_RATE = -1;
+        public static final int MIN_VALUE_CURSOR_BLINK_RATE = 0;
+        public static final int MAX_VALUE_CURSOR_BLINK_RATE = 2000;
+
+        /**
+         * Defines the key for whether the cursor glow is enabled.
+         */
+        public static final String KEY_CURSOR_GLOW_ENABLED = "cursor_glow_enabled";
+        public static final boolean DEFAULT_VALUE_CURSOR_GLOW_ENABLED = false;
+
+        /**
+         * Defines the key for the cursor glow intensity, from 0 to 100.
+         */
+        public static final String KEY_CURSOR_GLOW_INTENSITY = "cursor_glow_intensity";
+        public static final int DEFAULT_VALUE_CURSOR_GLOW_INTENSITY = 60;
+
+        /**
+         * Defines the key for the cursor glow radius in dp.
+         */
+        public static final String KEY_CURSOR_GLOW_RADIUS = "cursor_glow_radius";
+        public static final int DEFAULT_VALUE_CURSOR_GLOW_RADIUS = 24;
+        public static final int MIN_VALUE_CURSOR_GLOW_RADIUS = 4;
+        public static final int MAX_VALUE_CURSOR_GLOW_RADIUS = 64;
+
+        /**
+         * Defines the key for whether the cursor glow pulses.
+         */
+        public static final String KEY_CURSOR_GLOW_PULSE = "cursor_glow_pulse";
+        public static final boolean DEFAULT_VALUE_CURSOR_GLOW_PULSE = false;
+
         /** Legacy keys that are migrated and removed. */
         public static final String LEGACY_KEY_WALLPAPER_BLUR_TINT_COLOR = "wallpaper_blur_tint_color";
         public static final String LEGACY_KEY_WALLPAPER_BLUR_TINT_ALPHA = "wallpaper_blur_tint_alpha";

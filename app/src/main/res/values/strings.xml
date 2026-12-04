@@ -236,18 +236,52 @@
         <!-- Tint Intensity -->
         <string name="termux_appearance_tint_intensity_title">Intensidade do tint</string>
 
+        <!-- Cursor Category -->
+        <string name="termux_appearance_cursor_category">Cursor</string>
+
+        <!-- Smooth Cursor -->
+        <string name="termux_appearance_cursor_smooth_title">Smooth cursor</string>
+        <string name="termux_appearance_cursor_smooth_off">O cursor original do terminal é usado. (Padrão)</string>
+        <string name="termux_appearance_cursor_smooth_on">O cursor anima entre as posições com um rastro suave.</string>
+
+        <!-- Cursor Color -->
+        <string name="termux_appearance_cursor_color_title">Cor do cursor</string>
+        <string-array name="termux_appearance_cursor_color_entries">
+            <item>Branco</item>
+            <item>Foreground</item>
+        </string-array>
+        <string-array name="termux_appearance_cursor_color_values">
+            <item>white</item>
+            <item>foreground</item>
+        </string-array>
+
+        <!-- Cursor Blink Rate -->
+        <string name="termux_appearance_cursor_blink_rate_title">Taxa de piscada (ms)</string>
+        <string name="termux_appearance_cursor_blink_rate_reset_title">Restaurar taxa padrão</string>
+        <string name="termux_appearance_cursor_blink_rate_reset_summary">Usa o valor de terminal-cursor-blink-rate do termux.properties.</string>
+
+        <!-- Cursor Glow -->
+        <string name="termux_appearance_cursor_glow_title">Brilho do cursor</string>
+        <string name="termux_appearance_cursor_glow_off">O cursor é desenhado sem brilho.</string>
+        <string name="termux_appearance_cursor_glow_on">O cursor é desenhado com um brilho radial na cor do cursor.</string>
+        <string name="termux_appearance_cursor_glow_intensity_title">Intensidade do brilho</string>
+        <string name="termux_appearance_cursor_glow_radius_title">Raio do brilho (dp)</string>
+        <string name="termux_appearance_cursor_glow_pulse_title">Pulsar o brilho</string>
+        <string name="termux_appearance_cursor_glow_pulse_off">O brilho fica fixo.</string>
+        <string name="termux_appearance_cursor_glow_pulse_on">A intensidade e o raio do brilho oscilam suavemente.</string>
+
         <!-- Others Category -->
         <string name="termux_appearance_others_category">Outros</string>
 
         <!-- Extra Keys Blur -->
         <string name="termux_appearance_extra_keys_blur_title">Blur nas extra-keys</string>
         <string name="termux_appearance_extra_keys_blur_off">As extra-keys ficam sobre a cor de fundo do terminal.</string>
-        <string name="termux_appearance_extra_keys_blur_on">As extra-keys ficam sobre uma área desfocada do papel de parede.</string>
+        <string name="termux_appearance_extra_keys_blur_on">As extra-keys ficam sobre o conteúdo desfocado do terminal.</string>
 
         <!-- Sessions Drawer Blur -->
         <string name="termux_appearance_sessions_blur_title">Blur no menu de sessões</string>
         <string name="termux_appearance_sessions_blur_off">O menu de sessões fica sobre a cor de fundo do terminal.</string>
-        <string name="termux_appearance_sessions_blur_on">O menu de sessões fica sobre uma área desfocada do papel de parede.</string>
+        <string name="termux_appearance_sessions_blur_on">O menu de sessões fica sobre o conteúdo desfocado do terminal.</string>
 
     <!-- Termux:API App Preferences -->
     <string name="termux_api_preferences_title">&TERMUX_API_APP_NAME;</string>

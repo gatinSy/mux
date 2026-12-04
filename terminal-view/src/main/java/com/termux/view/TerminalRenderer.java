@@ -60,12 +60,19 @@ public final class TerminalRenderer {
     /** Render the terminal to a canvas with at a specified row scroll, and an optional rectangular selection. */
     public final void render(TerminalEmulator mEmulator, Canvas canvas, int topRow,
                              int selectionY1, int selectionY2, int selectionX1, int selectionX2) {
+        render(mEmulator, canvas, topRow, selectionY1, selectionY2, selectionX1, selectionX2, true);
+    }
+
+    /** Render the terminal, optionally skipping the terminal cursor so an animated cursor can be drawn. */
+    public final void render(TerminalEmulator mEmulator, Canvas canvas, int topRow,
+                             int selectionY1, int selectionY2, int selectionX1, int selectionX2,
+                             boolean drawCursor) {
         final boolean reverseVideo = mEmulator.isReverseVideo();
         final int endRow = topRow + mEmulator.mRows;
         final int columns = mEmulator.mColumns;
         final int cursorCol = mEmulator.getCursorCol();
         final int cursorRow = mEmulator.getCursorRow();
-        final boolean cursorVisible = mEmulator.shouldCursorBeVisible();
+        final boolean cursorVisible = drawCursor && mEmulator.shouldCursorBeVisible();
         final TerminalBuffer screen = mEmulator.getScreen();
         final int[] palette = mEmulator.mColors.mCurrentColors;
         final int cursorShape = mEmulator.getCursorStyle();
@@ -264,6 +271,62 @@ public final class TerminalRenderer {
         }
 
         if (savedMatrix) canvas.restore();
+    }
+
+    /**
+     * Draw the text of a single terminal cell in a solid color.
+     *
+     * This is used to keep the character under a block cursor readable while the cursor is drawn
+     * in a separate layer.
+     *
+     * @return The number of columns used by the drawn code point, at least 1.
+     */
+    public int drawCellText(Canvas canvas, TerminalEmulator emulator, int topRow, int row, int column, int color) {
+        TerminalBuffer screen = emulator.getScreen();
+        TerminalRow lineObject = screen.allocateFullLineIfNecessary(screen.externalToInternalRow(row));
+        char[] line = lineObject.mText;
+        int charsUsed = lineObject.getSpaceUsed();
+
+        int charIndex = 0;
+        int currentColumn = 0;
+        int width = 1;
+        while (currentColumn <= column && charIndex < charsUsed) {
+            char charAtIndex = line[charIndex];
+            boolean highSurrogate = Character.isHighSurrogate(charAtIndex);
+            int codePoint = highSurrogate && charIndex + 1 < charsUsed
+                ? Character.toCodePoint(charAtIndex, line[charIndex + 1]) : charAtIndex;
+            int codePointWidth = WcWidth.width(codePoint);
+            if (codePointWidth <= 0) codePointWidth = 1;
+
+            if (currentColumn == column) {
+                width = codePointWidth;
+                break;
+            }
+
+            currentColumn += codePointWidth;
+            charIndex += highSurrogate ? 2 : 1;
+        }
+
+        if (charIndex >= charsUsed) return 1;
+
+        int charsForCodePoint = Character.isHighSurrogate(line[charIndex]) ? 2 : 1;
+        float baseline = (row - topRow + 1) * mFontLineSpacing + mFontLineSpacingAndAscent;
+
+        mTextPaint.setFakeBoldText(false);
+        mTextPaint.setUnderlineText(false);
+        mTextPaint.setTextSkewX(0.f);
+        mTextPaint.setStrikeThruText(false);
+        mTextPaint.setColor(color);
+
+        float x = column * mFontWidth;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            canvas.drawTextRun(line, charIndex, charsForCodePoint, charIndex, charsForCodePoint,
+                x, baseline, false, mTextPaint);
+        } else {
+            canvas.drawText(line, charIndex, charsForCodePoint, x, baseline, mTextPaint);
+        }
+
+        return width;
     }
 
     public float getFontWidth() {

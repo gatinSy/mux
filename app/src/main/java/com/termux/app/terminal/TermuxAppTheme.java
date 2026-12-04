@@ -82,6 +82,13 @@ public final class TermuxAppTheme {
         return getTerminalBackgroundColor();
     }
 
+    /** Returns the terminal foreground color, from colors.properties or the default palette. */
+    public static int getForegroundColor(Context context) {
+        Colors colors = load(context);
+        if (colors.active) return colors.foreground;
+        return TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_FOREGROUND];
+    }
+
     /** Returns the drawer surface color, from colors.properties or the app theme. */
     public static int getSurfaceColor(Context context) {
         Colors colors = load(context);

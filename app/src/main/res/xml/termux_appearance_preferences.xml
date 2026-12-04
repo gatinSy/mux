@@ -1,3 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
@@ -30,6 +31,67 @@
             app:min="0"
             app:showSeekBarValue="true"
             app:title="@string/termux_appearance_tint_intensity_title" />
+
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="@string/termux_appearance_cursor_category">
+
+        <SwitchPreferenceCompat
+            app:key="cursor_smooth_enabled"
+            app:summaryOff="@string/termux_appearance_cursor_smooth_off"
+            app:summaryOn="@string/termux_appearance_cursor_smooth_on"
+            app:title="@string/termux_appearance_cursor_smooth_title" />
+
+        <ListPreference
+            app:key="cursor_color"
+            app:defaultValue="white"
+            android:entries="@array/termux_appearance_cursor_color_entries"
+            android:entryValues="@array/termux_appearance_cursor_color_values"
+            app:title="@string/termux_appearance_cursor_color_title" />
+
+        <SeekBarPreference
+            app:key="cursor_blink_rate"
+            android:max="2000"
+            app:defaultValue="500"
+            app:min="0"
+            app:seekBarIncrement="50"
+            app:showSeekBarValue="true"
+            app:title="@string/termux_appearance_cursor_blink_rate_title" />
+
+        <Preference
+            app:key="cursor_blink_rate_reset"
+            app:persistent="false"
+            app:summary="@string/termux_appearance_cursor_blink_rate_reset_summary"
+            app:title="@string/termux_appearance_cursor_blink_rate_reset_title" />
+
+        <SwitchPreferenceCompat
+            app:key="cursor_glow_enabled"
+            app:summaryOff="@string/termux_appearance_cursor_glow_off"
+            app:summaryOn="@string/termux_appearance_cursor_glow_on"
+            app:title="@string/termux_appearance_cursor_glow_title" />
+
+        <SeekBarPreference
+            app:key="cursor_glow_intensity"
+            android:max="100"
+            app:defaultValue="60"
+            app:min="0"
+            app:seekBarIncrement="5"
+            app:showSeekBarValue="true"
+            app:title="@string/termux_appearance_cursor_glow_intensity_title" />
+
+        <SeekBarPreference
+            app:key="cursor_glow_radius"
+            android:max="64"
+            app:defaultValue="24"
+            app:min="4"
+            app:showSeekBarValue="true"
+            app:title="@string/termux_appearance_cursor_glow_radius_title" />
+
+        <SwitchPreferenceCompat
+            app:key="cursor_glow_pulse"
+            app:summaryOff="@string/termux_appearance_cursor_glow_pulse_off"
+            app:summaryOn="@string/termux_appearance_cursor_glow_pulse_on"
+            app:title="@string/termux_appearance_cursor_glow_pulse_title" />
 
     </PreferenceCategory>
 
