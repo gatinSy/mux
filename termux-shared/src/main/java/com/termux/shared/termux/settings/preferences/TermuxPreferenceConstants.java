@@ -180,6 +180,36 @@ public final class TermuxPreferenceConstants {
         public static final String KEY_CRASH_REPORT_NOTIFICATIONS_ENABLED = "crash_report_notifications_enabled";
         public static final boolean DEFAULT_VALUE_CRASH_REPORT_NOTIFICATIONS_ENABLED = true;
 
+        /**
+         * Defines the key for whether the terminal wallpaper is displayed or not.
+         */
+        public static final String KEY_WALLPAPER_ENABLED = "wallpaper_enabled";
+        public static final boolean DEFAULT_VALUE_WALLPAPER_ENABLED = false;
+
+        /**
+         * Defines the key for whether the terminal wallpaper blur is enabled or not.
+         */
+        public static final String KEY_WALLPAPER_BLUR_ENABLED = "wallpaper_blur_enabled";
+        public static final boolean DEFAULT_VALUE_WALLPAPER_BLUR_ENABLED = false;
+
+        /**
+         * Defines the key for the terminal wallpaper blur radius.
+         */
+        public static final String KEY_WALLPAPER_BLUR_RADIUS = "wallpaper_blur_radius";
+        public static final int DEFAULT_VALUE_WALLPAPER_BLUR_RADIUS = 12;
+        public static final int MIN_VALUE_WALLPAPER_BLUR_RADIUS = 1;
+
+        /**
+         * Defines the key for the terminal wallpaper tint intensity, from 0 (no tint) to 100
+         * (fully opaque tint).
+         */
+        public static final String KEY_WALLPAPER_TINT_INTENSITY = "wallpaper_tint_intensity";
+        public static final int DEFAULT_VALUE_WALLPAPER_TINT_INTENSITY = 0;
+
+        /** Legacy keys that are migrated and removed. */
+        public static final String LEGACY_KEY_WALLPAPER_BLUR_TINT_COLOR = "wallpaper_blur_tint_color";
+        public static final String LEGACY_KEY_WALLPAPER_BLUR_TINT_ALPHA = "wallpaper_blur_tint_alpha";
+
     }
 
 

@@ -1,6 +1,7 @@
 package com.termux.shared.termux.settings.preferences;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.util.TypedValue;
 
 import androidx.annotation.NonNull;
@@ -31,6 +32,7 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
                 TermuxConstants.TERMUX_DEFAULT_PREFERENCES_FILE_BASENAME_WITHOUT_EXTENSION));
 
         setFontVariables(context);
+        migrateWallpaperPreferences();
     }
 
     /**
@@ -233,6 +235,81 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
 
+
+    public boolean isWallpaperEnabled() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_WALLPAPER_ENABLED, TERMUX_APP.DEFAULT_VALUE_WALLPAPER_ENABLED);
+    }
+
+    public void setWallpaperEnabled(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_WALLPAPER_ENABLED, value, false);
+    }
+
+    public boolean isWallpaperBlurEnabled() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_WALLPAPER_BLUR_ENABLED, TERMUX_APP.DEFAULT_VALUE_WALLPAPER_BLUR_ENABLED);
+    }
+
+    public void setWallpaperBlurEnabled(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_WALLPAPER_BLUR_ENABLED, value, false);
+    }
+
+    public int getWallpaperBlurRadius() {
+        int value = SharedPreferenceUtils.getInt(mSharedPreferences, TERMUX_APP.KEY_WALLPAPER_BLUR_RADIUS, TERMUX_APP.DEFAULT_VALUE_WALLPAPER_BLUR_RADIUS);
+        return Math.max(TERMUX_APP.MIN_VALUE_WALLPAPER_BLUR_RADIUS, value);
+    }
+
+    public void setWallpaperBlurRadius(int value) {
+        SharedPreferenceUtils.setInt(mSharedPreferences, TERMUX_APP.KEY_WALLPAPER_BLUR_RADIUS,
+            Math.max(TERMUX_APP.MIN_VALUE_WALLPAPER_BLUR_RADIUS, value), false);
+    }
+
+    public int getWallpaperTintIntensity() {
+        int value = SharedPreferenceUtils.getInt(mSharedPreferences, TERMUX_APP.KEY_WALLPAPER_TINT_INTENSITY, TERMUX_APP.DEFAULT_VALUE_WALLPAPER_TINT_INTENSITY);
+        return Math.min(100, Math.max(0, value));
+    }
+
+    public void setWallpaperTintIntensity(int value) {
+        SharedPreferenceUtils.setInt(mSharedPreferences, TERMUX_APP.KEY_WALLPAPER_TINT_INTENSITY,
+            Math.min(100, Math.max(0, value)), false);
+    }
+
+    /** Migrate legacy wallpaper preferences and clamp values that are out of range. */
+    private void migrateWallpaperPreferences() {
+        try {
+            SharedPreferences.Editor editor = mSharedPreferences.edit();
+            boolean changed = false;
+
+            if (mSharedPreferences.contains(TERMUX_APP.LEGACY_KEY_WALLPAPER_BLUR_TINT_COLOR)) {
+                editor.remove(TERMUX_APP.LEGACY_KEY_WALLPAPER_BLUR_TINT_COLOR);
+                changed = true;
+            }
+
+            if (mSharedPreferences.contains(TERMUX_APP.LEGACY_KEY_WALLPAPER_BLUR_TINT_ALPHA)) {
+                if (!mSharedPreferences.contains(TERMUX_APP.KEY_WALLPAPER_TINT_INTENSITY)) {
+                    int alpha = mSharedPreferences.getInt(TERMUX_APP.LEGACY_KEY_WALLPAPER_BLUR_TINT_ALPHA, 0);
+                    int intensity = Math.round(alpha * 100f / 255f);
+                    editor.putInt(TERMUX_APP.KEY_WALLPAPER_TINT_INTENSITY, Math.min(100, Math.max(0, intensity)));
+                }
+                editor.remove(TERMUX_APP.LEGACY_KEY_WALLPAPER_BLUR_TINT_ALPHA);
+                changed = true;
+            }
+
+            int radius = mSharedPreferences.getInt(TERMUX_APP.KEY_WALLPAPER_BLUR_RADIUS, TERMUX_APP.DEFAULT_VALUE_WALLPAPER_BLUR_RADIUS);
+            if (radius < TERMUX_APP.MIN_VALUE_WALLPAPER_BLUR_RADIUS) {
+                editor.putInt(TERMUX_APP.KEY_WALLPAPER_BLUR_RADIUS, TERMUX_APP.MIN_VALUE_WALLPAPER_BLUR_RADIUS);
+                changed = true;
+            }
+
+            int intensity = mSharedPreferences.getInt(TERMUX_APP.KEY_WALLPAPER_TINT_INTENSITY, TERMUX_APP.DEFAULT_VALUE_WALLPAPER_TINT_INTENSITY);
+            if (intensity < 0 || intensity > 100) {
+                editor.putInt(TERMUX_APP.KEY_WALLPAPER_TINT_INTENSITY, Math.min(100, Math.max(0, intensity)));
+                changed = true;
+            }
+
+            if (changed) editor.apply();
+        } catch (Exception e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to migrate wallpaper preferences", e);
+        }
+    }
 
     public boolean arePluginErrorNotificationsEnabled(boolean readFromFile) {
         if (readFromFile)

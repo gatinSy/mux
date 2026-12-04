@@ -5,6 +5,7 @@ import android.content.Context;
 
 import com.termux.BuildConfig;
 import com.termux.shared.errors.Error;
+import com.termux.shared.interact.DialogThemeUtils;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.TermuxBootstrap;
 import com.termux.shared.termux.TermuxConstants;
@@ -28,6 +29,9 @@ public class TermuxApplication extends Application {
 
         // Set crash handler for the app
         TermuxCrashUtils.setDefaultCrashHandler(this);
+
+        // Let shared utilities theme dialogs with the colors.properties palette.
+        DialogThemeUtils.setDialogStyler(com.termux.app.terminal.TermuxAppTheme::applyToDialog);
 
         // Set log config for the app
         setLogConfig(context);

@@ -2,7 +2,7 @@
 
 <!DOCTYPE resources [
     <!ENTITY TERMUX_PACKAGE_NAME "com.termux">
-    <!ENTITY TERMUX_APP_NAME "Termux">
+    <!ENTITY TERMUX_APP_NAME "Termuxy">
     <!ENTITY TERMUX_API_APP_NAME "Termux:API">
     <!ENTITY TERMUX_BOOT_APP_NAME "Termux:Boot">
     <!ENTITY TERMUX_FLOAT_APP_NAME "Termux:Float">
@@ -83,6 +83,14 @@
     <string name="title_confirm_kill_process">Really kill this session?</string>
 
     <string name="action_style_terminal">Style</string>
+    <string name="action_appearance">Aparência</string>
+    <string name="action_set_wallpaper">Definir papel de parede</string>
+    <string name="action_remove_wallpaper">Remover papel de parede</string>
+    <string name="msg_wallpaper_set">Papel de parede definido</string>
+    <string name="msg_wallpaper_removed">Papel de parede removido</string>
+    <string name="msg_wallpaper_set_failed">Não foi possível definir o papel de parede</string>
+    <string name="msg_wallpaper_remove_failed">Não foi possível remover o papel de parede</string>
+    <string name="msg_wallpaper_picker_not_found">Nenhum aplicativo de arquivos encontrado</string>
     <string name="action_toggle_keep_screen_on">Keep screen on</string>
     <string name="action_open_help">Help</string>
     <string name="action_open_settings">Settings</string>
@@ -204,6 +212,26 @@
                     If it causes screen flickering on your devices, then disable it. (Default)</string>
 
 
+
+    <!-- Appearance Preferences -->
+    <string name="termux_appearance_preferences_title">Aparência do Termux</string>
+    <string name="termux_appearance_preferences_summary">Papel de parede e blur do terminal</string>
+
+        <!-- Wallpaper Enabled -->
+        <string name="termux_appearance_wallpaper_enabled_title">Exibir imagem de papel de parede</string>
+        <string name="termux_appearance_wallpaper_enabled_off">A imagem de papel de parede não será exibida. (Padrão)</string>
+        <string name="termux_appearance_wallpaper_enabled_on">A imagem de papel de parede será exibida atrás do texto do terminal.</string>
+
+        <!-- Blur Enabled -->
+        <string name="termux_appearance_blur_enabled_title">Ativar blur</string>
+        <string name="termux_appearance_blur_enabled_off">O papel de parede será exibido sem blur.</string>
+        <string name="termux_appearance_blur_enabled_on">O papel de parede será desfocado para melhorar a legibilidade do texto.</string>
+
+        <!-- Blur Radius -->
+        <string name="termux_appearance_blur_radius_title">Raio do blur</string>
+
+        <!-- Tint Intensity -->
+        <string name="termux_appearance_tint_intensity_title">Intensidade do tint</string>
 
     <!-- Termux:API App Preferences -->
     <string name="termux_api_preferences_title">&TERMUX_API_APP_NAME;</string>

@@ -510,6 +510,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             }
             updateBackgroundColor();
 
+            TermuxAppTheme.bumpColorsRevision();
+            TermuxAppTheme.apply(mActivity);
+            mActivity.reloadWallpaper();
+
             final Typeface newTypeface = (fontFile.exists() && fontFile.length() > 0) ? Typeface.createFromFile(fontFile) : Typeface.MONOSPACE;
             mActivity.getTerminalView().setTypeface(newTypeface);
         } catch (Exception e) {

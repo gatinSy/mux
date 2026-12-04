@@ -12,15 +12,18 @@ import android.content.ServiceConnection;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.content.res.Configuration;
 import android.view.ContextMenu;
 import android.view.ContextMenu.ContextMenuInfo;
 import android.view.Gravity;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.SubMenu;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ListView;
 import android.widget.RelativeLayout;
@@ -29,7 +32,10 @@ import android.widget.Toast;
 import com.termux.R;
 import com.termux.app.api.file.FileReceiverActivity;
 import com.termux.app.terminal.TermuxActivityRootView;
+import com.termux.app.terminal.TermuxAppTheme;
 import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
+import com.termux.app.terminal.TermuxWallpaperUtils;
+import com.termux.app.terminal.TermuxWallpaperView;
 import com.termux.app.terminal.io.TermuxTerminalExtraKeys;
 import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.activity.ActivityUtils;
@@ -65,6 +71,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.viewpager.widget.ViewPager;
 
+import java.io.File;
 import java.util.Arrays;
 
 /**
@@ -129,6 +136,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     ExtraKeysView mExtraKeysView;
 
     /**
+     * The full window view that draws the terminal wallpaper behind every other view.
+     */
+    TermuxWallpaperView mWallpaperView;
+
+    /**
      * The client for the {@link #mExtraKeysView}.
      */
     TermuxTerminalExtraKeys mTermuxTerminalExtraKeys;
@@ -188,6 +200,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private static final int CONTEXT_MENU_HELP_ID = 7;
     private static final int CONTEXT_MENU_SETTINGS_ID = 8;
     private static final int CONTEXT_MENU_REPORT_ID = 9;
+    private static final int CONTEXT_MENU_APPEARANCE_ID = 12;
+    private static final int CONTEXT_MENU_SET_WALLPAPER_ID = 13;
+    private static final int CONTEXT_MENU_REMOVE_WALLPAPER_ID = 14;
+
+    private static final int REQUEST_PICK_WALLPAPER = 3000;
 
     private static final String ARG_TERMINAL_TOOLBAR_TEXT_INPUT = "terminal_toolbar_text_input";
     private static final String ARG_ACTIVITY_RECREATED = "activity_recreated";
@@ -214,6 +231,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         super.onCreate(savedInstanceState);
 
         setContentView(R.layout.activity_termux);
+
+        setupWallpaperView();
 
         // Load termux shared preferences
         // This will also fail if TermuxConstants.TERMUX_PACKAGE_NAME does not equal applicationId
@@ -250,6 +269,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         setNewSessionButtonView();
 
         setToggleKeyboardView();
+
+        TermuxAppTheme.apply(this);
+        reloadWallpaper();
 
         registerForContextMenu(mTerminalView);
 
@@ -351,6 +373,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         Logger.logDebug(LOG_TAG, "onDestroy");
 
         if (mIsInvalidState) return;
+
+        if (mWallpaperView != null) mWallpaperView.release();
 
         if (mTermuxService != null) {
             // Do not leave service and session clients with references to activity.
@@ -644,6 +668,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         menu.add(Menu.NONE, CONTEXT_MENU_RESET_TERMINAL_ID, Menu.NONE, R.string.action_reset_terminal);
         menu.add(Menu.NONE, CONTEXT_MENU_KILL_PROCESS_ID, Menu.NONE, getResources().getString(R.string.action_kill_process, getCurrentSession().getPid())).setEnabled(currentSession.isRunning());
         menu.add(Menu.NONE, CONTEXT_MENU_STYLING_ID, Menu.NONE, R.string.action_style_terminal);
+        SubMenu appearanceMenu = menu.addSubMenu(Menu.NONE, CONTEXT_MENU_APPEARANCE_ID, Menu.NONE, R.string.action_appearance);
+        appearanceMenu.add(Menu.NONE, CONTEXT_MENU_SET_WALLPAPER_ID, Menu.NONE, R.string.action_set_wallpaper);
+        appearanceMenu.add(Menu.NONE, CONTEXT_MENU_REMOVE_WALLPAPER_ID, Menu.NONE, R.string.action_remove_wallpaper)
+            .setEnabled(TermuxWallpaperUtils.hasWallpaper());
         menu.add(Menu.NONE, CONTEXT_MENU_TOGGLE_KEEP_SCREEN_ON, Menu.NONE, R.string.action_toggle_keep_screen_on).setCheckable(true).setChecked(mPreferences.shouldKeepScreenOn());
         menu.add(Menu.NONE, CONTEXT_MENU_HELP_ID, Menu.NONE, R.string.action_open_help);
         menu.add(Menu.NONE, CONTEXT_MENU_SETTINGS_ID, Menu.NONE, R.string.action_open_settings);
@@ -686,6 +714,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             case CONTEXT_MENU_STYLING_ID:
                 showStylingDialog();
                 return true;
+            case CONTEXT_MENU_SET_WALLPAPER_ID:
+                pickWallpaper();
+                return true;
+            case CONTEXT_MENU_REMOVE_WALLPAPER_ID:
+                removeWallpaper();
+                return true;
             case CONTEXT_MENU_TOGGLE_KEEP_SCREEN_ON:
                 toggleKeepScreenOn();
                 return true;
@@ -721,7 +755,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             session.finishIfRunning();
         });
         b.setNegativeButton(android.R.string.no, null);
-        b.show();
+        AlertDialog dialog = b.show();
+        TermuxAppTheme.applyToDialog(dialog);
     }
 
     private void onResetTerminalSession(TerminalSession session) {
@@ -742,12 +777,109 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         } catch (ActivityNotFoundException | IllegalArgumentException e) {
             // The startActivity() call is not documented to throw IllegalArgumentException.
             // However, crash reporting shows that it sometimes does, so catch it here.
-            new AlertDialog.Builder(this).setMessage(getString(R.string.error_styling_not_installed))
+            AlertDialog dialog = new AlertDialog.Builder(this).setMessage(getString(R.string.error_styling_not_installed))
                 .setPositiveButton(R.string.action_styling_install,
-                    (dialog, which) -> ActivityUtils.startActivity(this, new Intent(Intent.ACTION_VIEW, Uri.parse(TermuxConstants.TERMUX_STYLING_FDROID_PACKAGE_URL))))
+                    (d, which) -> ActivityUtils.startActivity(this, new Intent(Intent.ACTION_VIEW, Uri.parse(TermuxConstants.TERMUX_STYLING_FDROID_PACKAGE_URL))))
                 .setNegativeButton(android.R.string.cancel, null).show();
+            TermuxAppTheme.applyToDialog(dialog);
         }
     }
+
+    private void pickWallpaper() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+
+        try {
+            startActivityForResult(intent, REQUEST_PICK_WALLPAPER);
+        } catch (ActivityNotFoundException e) {
+            showToast(getString(R.string.msg_wallpaper_picker_not_found), true);
+        }
+    }
+
+    private void setWallpaperFromUri(Uri uri) {
+        new Thread() {
+            @Override
+            public void run() {
+                boolean success = TermuxWallpaperUtils.setWallpaperFromUri(TermuxActivity.this, uri);
+                if (success) mPreferences.setWallpaperEnabled(true);
+
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+
+                    if (success) {
+                        reloadWallpaper();
+                        showToast(getString(R.string.msg_wallpaper_set), true);
+                    } else {
+                        showToast(getString(R.string.msg_wallpaper_set_failed), true);
+                    }
+                });
+            }
+        }.start();
+    }
+
+    private void removeWallpaper() {
+        new Thread() {
+            @Override
+            public void run() {
+                boolean success = TermuxWallpaperUtils.removeWallpaper();
+                if (success) mPreferences.setWallpaperEnabled(false);
+
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+
+                    if (success) {
+                        reloadWallpaper();
+                        showToast(getString(R.string.msg_wallpaper_removed), true);
+                    } else {
+                        showToast(getString(R.string.msg_wallpaper_remove_failed), true);
+                    }
+                });
+            }
+        }.start();
+    }
+
+    /** Regenerate the wallpaper for the current orientation and appearance settings. */
+    public void reloadWallpaper() {
+        if (mWallpaperView == null || mPreferences == null) return;
+
+        boolean enabled = mPreferences.isWallpaperEnabled();
+        boolean portrait = getResources().getConfiguration().orientation != Configuration.ORIENTATION_LANDSCAPE;
+        File file = enabled ? TermuxWallpaperUtils.getWallpaperFile(portrait) : null;
+
+        if (file == null) enabled = false;
+
+        boolean blurEnabled = enabled && mPreferences.isWallpaperBlurEnabled();
+        int blurRadius = mPreferences.getWallpaperBlurRadius();
+        int tintIntensity = mPreferences.getWallpaperTintIntensity();
+
+        mWallpaperView.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        mWallpaperView.setConfig(file, blurEnabled, blurRadius,
+            TermuxAppTheme.getTerminalBackgroundColor(), tintIntensity,
+            TermuxAppTheme.getColorsRevision(), TermuxWallpaperUtils.getCacheDir());
+    }
+
+    private void setupWallpaperView() {
+        View content = findViewById(android.R.id.content);
+        if (!(content instanceof FrameLayout)) return;
+
+        mWallpaperView = new TermuxWallpaperView(this);
+        mWallpaperView.setClickable(false);
+        mWallpaperView.setFocusable(false);
+        mWallpaperView.setVisibility(View.GONE);
+
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+        ((FrameLayout) content).addView(mWallpaperView, 0, params);
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        TermuxAppTheme.apply(this);
+        reloadWallpaper();
+    }
+
     private void toggleKeepScreenOn() {
         if (mTerminalView.getKeepScreenOn()) {
             mTerminalView.setKeepScreenOn(false);
@@ -793,6 +925,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         Logger.logVerbose(LOG_TAG, "onActivityResult: requestCode: " + requestCode + ", resultCode: "  + resultCode + ", data: "  + IntentUtils.getIntentString(data));
+        if (requestCode == REQUEST_PICK_WALLPAPER) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null)
+                setWallpaperFromUri(data.getData());
+            return;
+        }
         if (requestCode == PermissionUtils.REQUEST_GRANT_STORAGE_PERMISSION) {
             requestStoragePermission(true);
         }
@@ -831,6 +968,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     public void setExtraKeysView(ExtraKeysView extraKeysView) {
         mExtraKeysView = extraKeysView;
+        TermuxAppTheme.applyExtraKeys(extraKeysView, this);
+    }
+
+    public TermuxWallpaperView getWallpaperView() {
+        return mWallpaperView;
     }
 
     public DrawerLayout getDrawer() {
@@ -988,6 +1130,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         if (mTermuxTerminalViewClient != null)
             mTermuxTerminalViewClient.onReloadActivityStyling();
+
+        TermuxAppTheme.apply(this);
+        TermuxAppTheme.applyExtraKeys(mExtraKeysView, this);
+        reloadWallpaper();
 
         // To change the activity and drawer theme, activity needs to be recreated.
         // It will destroy the activity, including all stored variables and views, and onCreate()
