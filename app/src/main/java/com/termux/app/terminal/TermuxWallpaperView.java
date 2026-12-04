@@ -37,6 +37,14 @@ public final class TermuxWallpaperView extends View {
 
     private static final long RELOAD_DEBOUNCE_MILLIS = 150;
 
+    /** Fixed blur radius used for the extra keys and sessions drawer backgrounds. */
+    private static final int PANEL_BLUR_RADIUS = 18;
+
+    /** Receives the wallpaper bitmap when it changes, so it can be reused as the window background. */
+    public interface OnWallpaperChangedListener {
+        void onWallpaperChanged(@Nullable Bitmap bitmap);
+    }
+
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor(new ThreadFactory() {
         @Override
         public Thread newThread(Runnable runnable) {
@@ -61,9 +69,15 @@ public final class TermuxWallpaperView extends View {
     private int mTintColor;
     private int mTintIntensity;
     private long mColorsRevision;
+    private boolean mPanelBlurEnabled;
+
+    @Nullable
+    private OnWallpaperChangedListener mListener;
 
     @Nullable
     private Bitmap mBitmap;
+    @Nullable
+    private Bitmap mPanelBitmap;
     private int mBitmapLeft;
     private int mBitmapTop;
 
@@ -89,10 +103,12 @@ public final class TermuxWallpaperView extends View {
      * @param blurRadius The blur radius, at least {@code 1}.
      * @param tintColor The ARGB tint color. Its alpha is derived from {@code tintIntensity}.
      * @param tintIntensity The tint intensity from {@code 0} to {@code 100}.
+     * @param panelBlurEnabled Whether a blurred copy for the extra keys and drawer is needed.
      * @param cacheDir The processed bitmap cache directory, or {@code null} to disable caching.
      */
     public void setConfig(@Nullable File file, boolean blurEnabled, int blurRadius, int tintColor,
-                          int tintIntensity, long colorsRevision, @Nullable File cacheDir) {
+                          int tintIntensity, long colorsRevision, boolean panelBlurEnabled,
+                          @Nullable File cacheDir) {
         mHandler.removeCallbacks(mReloadRunnable);
 
         mFile = file;
@@ -101,23 +117,45 @@ public final class TermuxWallpaperView extends View {
         mTintColor = tintColor;
         mTintIntensity = Math.min(100, Math.max(0, tintIntensity));
         mColorsRevision = colorsRevision;
+        mPanelBlurEnabled = panelBlurEnabled;
         mCacheDir = cacheDir;
 
         mHandler.postDelayed(mReloadRunnable, RELOAD_DEBOUNCE_MILLIS);
+    }
+
+    /** Set the listener that receives the current wallpaper bitmap when it changes. */
+    public void setOnWallpaperChangedListener(@Nullable OnWallpaperChangedListener listener) {
+        mListener = listener;
     }
 
     /** Release the cached wallpaper bitmap. */
     public void release() {
         mHandler.removeCallbacks(mReloadRunnable);
         mGeneration++;
+        mListener = null;
         recycleBitmap();
         mFile = null;
+    }
+
+    /** Drop the current bitmap, for example before generating one for a new orientation. */
+    public void clear() {
+        mHandler.removeCallbacks(mReloadRunnable);
+        mGeneration++;
+        recycleBitmap();
+        notifyListener(null);
+        invalidate();
     }
 
     /** Returns the current processed wallpaper bitmap, if any. */
     @Nullable
     public Bitmap getWallpaperBitmap() {
         return mBitmap;
+    }
+
+    /** Returns the blurred wallpaper bitmap used behind the extra keys and drawer, if any. */
+    @Nullable
+    public Bitmap getPanelBlurBitmap() {
+        return mPanelBitmap;
     }
 
     /** Returns the horizontal offset of the wallpaper bitmap inside this view. */
@@ -137,17 +175,19 @@ public final class TermuxWallpaperView extends View {
         final int generation = mGeneration;
         if (file == null || !file.isFile() || file.length() == 0) {
             recycleBitmap();
+            notifyListener(null);
             invalidate();
             return;
         }
 
         final WallpaperConfig config = new WallpaperConfig(file, mBlurEnabled, mBlurRadius,
-            mTintColor, mTintIntensity, mColorsRevision, mCacheDir);
+            mTintColor, mTintIntensity, mColorsRevision, mPanelBlurEnabled, mCacheDir);
         EXECUTOR.execute(() -> generate(config, generation));
     }
 
     private void generate(WallpaperConfig config, int generation) {
         Bitmap bitmap = null;
+        Bitmap panelBitmap = null;
         try {
             File cacheFile = config.getCacheFile();
             if (cacheFile != null && cacheFile.isFile() && cacheFile.length() > 0) {
@@ -174,25 +214,51 @@ public final class TermuxWallpaperView extends View {
 
                 if (cacheFile != null) writeCache(bitmap, cacheFile);
             }
+
+            File panelCacheFile = config.mPanelBlurEnabled ? config.getPanelCacheFile() : null;
+            if (panelCacheFile != null && panelCacheFile.isFile() && panelCacheFile.length() > 0) {
+                panelBitmap = BitmapFactory.decodeFile(panelCacheFile.getAbsolutePath());
+            }
+
+            if (config.mPanelBlurEnabled && panelBitmap == null) {
+                Bitmap blurredCopy = bitmap.copy(Bitmap.Config.ARGB_8888, true);
+                if (blurredCopy != null) {
+                    StackBlur.blur(blurredCopy, PANEL_BLUR_RADIUS);
+                    panelBitmap = blurredCopy;
+                    if (panelCacheFile != null) writeCache(panelBitmap, panelCacheFile);
+                }
+            }
+
+            cleanupCache(config.mCacheDir, cacheFile, panelCacheFile);
         } catch (Exception | OutOfMemoryError e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "Failed to generate wallpaper", e);
             if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
+            if (panelBitmap != null && !panelBitmap.isRecycled()) panelBitmap.recycle();
             bitmap = null;
+            panelBitmap = null;
         }
 
         final Bitmap result = bitmap;
-        mHandler.post(() -> onWallpaperReady(generation, result));
+        final Bitmap panelResult = panelBitmap;
+        mHandler.post(() -> onWallpaperReady(generation, result, panelResult));
     }
 
-    private void onWallpaperReady(int generation, @Nullable Bitmap bitmap) {
+    private void onWallpaperReady(int generation, @Nullable Bitmap bitmap, @Nullable Bitmap panelBitmap) {
         if (generation != mGeneration) {
             if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
+            if (panelBitmap != null && !panelBitmap.isRecycled()) panelBitmap.recycle();
             return;
         }
 
         recycleBitmap();
         mBitmap = bitmap;
+        mPanelBitmap = panelBitmap;
+        notifyListener(bitmap);
         invalidate();
+    }
+
+    private void notifyListener(@Nullable Bitmap bitmap) {
+        if (mListener != null) mListener.onWallpaperChanged(bitmap);
     }
 
     @Override
@@ -244,20 +310,35 @@ public final class TermuxWallpaperView extends View {
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "Failed to write wallpaper cache", e);
             cacheFile.delete();
-            return;
         }
+    }
 
-        File[] files = parent.listFiles();
-        if (files != null) {
-            for (File file : files) {
-                if (file.isFile() && !file.equals(cacheFile)) file.delete();
+    /** Delete cache files that are not part of the current configuration. */
+    private static void cleanupCache(@Nullable File cacheDir, @Nullable File... keep) {
+        if (cacheDir == null) return;
+
+        File[] files = cacheDir.listFiles();
+        if (files == null) return;
+
+        for (File file : files) {
+            if (!file.isFile()) continue;
+
+            boolean kept = false;
+            for (File keepFile : keep) {
+                if (keepFile != null && file.equals(keepFile)) {
+                    kept = true;
+                    break;
+                }
             }
+            if (!kept) file.delete();
         }
     }
 
     private void recycleBitmap() {
         if (mBitmap != null && !mBitmap.isRecycled()) mBitmap.recycle();
+        if (mPanelBitmap != null && !mPanelBitmap.isRecycled()) mPanelBitmap.recycle();
         mBitmap = null;
+        mPanelBitmap = null;
         mBitmapLeft = 0;
         mBitmapTop = 0;
     }
@@ -269,29 +350,44 @@ public final class TermuxWallpaperView extends View {
         final int mTintColor;
         final int mTintIntensity;
         final long mColorsRevision;
+        final boolean mPanelBlurEnabled;
         @Nullable
         final File mCacheDir;
 
         WallpaperConfig(File file, boolean blurEnabled, int blurRadius, int tintColor,
-                        int tintIntensity, long colorsRevision, @Nullable File cacheDir) {
+                        int tintIntensity, long colorsRevision, boolean panelBlurEnabled,
+                        @Nullable File cacheDir) {
             mFile = file;
             mBlurEnabled = blurEnabled;
             mBlurRadius = blurRadius;
             mTintColor = tintColor;
             mTintIntensity = tintIntensity;
             mColorsRevision = colorsRevision;
+            mPanelBlurEnabled = panelBlurEnabled;
             mCacheDir = cacheDir;
         }
 
         @Nullable
         File getCacheFile() {
             if (mCacheDir == null) return null;
+            return new File(mCacheDir, "wallpaper_" + getCacheKeyHash() + ".png");
+        }
 
-            String key = String.format(Locale.ROOT, "%s|%d|%d|%b|%d|%d|%08x|%d",
+        @Nullable
+        File getPanelCacheFile() {
+            if (mCacheDir == null) return null;
+            return new File(mCacheDir, "panel_" + Integer.toHexString((getCacheKey() + "|panel|" + PANEL_BLUR_RADIUS).hashCode()) + ".png");
+        }
+
+        private String getCacheKey() {
+            return String.format(Locale.ROOT, "%s|%d|%d|%b|%d|%d|%08x|%d",
                 mFile.getName(), mFile.length(), mFile.lastModified(), mBlurEnabled,
                 mBlurRadius, mTintIntensity, mTintColor, mColorsRevision);
-            return new File(mCacheDir, "wallpaper_" + Integer.toHexString(key.hashCode()) + "_" +
-                Integer.toHexString(key.length()) + ".png");
+        }
+
+        private String getCacheKeyHash() {
+            String key = getCacheKey();
+            return Integer.toHexString(key.hashCode()) + "_" + Integer.toHexString(key.length());
         }
     }
 

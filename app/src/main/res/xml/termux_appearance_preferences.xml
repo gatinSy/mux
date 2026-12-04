@@ -1,32 +1,52 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
-    <SwitchPreferenceCompat
-        app:key="wallpaper_enabled"
-        app:summaryOff="@string/termux_appearance_wallpaper_enabled_off"
-        app:summaryOn="@string/termux_appearance_wallpaper_enabled_on"
-        app:title="@string/termux_appearance_wallpaper_enabled_title" />
+    <PreferenceCategory app:title="@string/termux_appearance_wallpaper_category">
 
-    <SwitchPreferenceCompat
-        app:key="wallpaper_blur_enabled"
-        app:summaryOff="@string/termux_appearance_blur_enabled_off"
-        app:summaryOn="@string/termux_appearance_blur_enabled_on"
-        app:title="@string/termux_appearance_blur_enabled_title" />
+        <SwitchPreferenceCompat
+            app:key="wallpaper_enabled"
+            app:summaryOff="@string/termux_appearance_wallpaper_enabled_off"
+            app:summaryOn="@string/termux_appearance_wallpaper_enabled_on"
+            app:title="@string/termux_appearance_wallpaper_enabled_title" />
 
-    <SeekBarPreference
-        app:key="wallpaper_blur_radius"
-        app:defaultValue="12"
-        android:max="25"
-        app:min="1"
-        app:showSeekBarValue="true"
-        app:title="@string/termux_appearance_blur_radius_title" />
+        <SwitchPreferenceCompat
+            app:key="wallpaper_blur_enabled"
+            app:summaryOff="@string/termux_appearance_blur_enabled_off"
+            app:summaryOn="@string/termux_appearance_blur_enabled_on"
+            app:title="@string/termux_appearance_blur_enabled_title" />
 
-    <SeekBarPreference
-        app:key="wallpaper_tint_intensity"
-        app:defaultValue="0"
-        android:max="100"
-        app:min="0"
-        app:showSeekBarValue="true"
-        app:title="@string/termux_appearance_tint_intensity_title" />
+        <SeekBarPreference
+            app:key="wallpaper_blur_radius"
+            app:defaultValue="12"
+            android:max="25"
+            app:min="1"
+            app:showSeekBarValue="true"
+            app:title="@string/termux_appearance_blur_radius_title" />
+
+        <SeekBarPreference
+            app:key="wallpaper_tint_intensity"
+            app:defaultValue="0"
+            android:max="100"
+            app:min="0"
+            app:showSeekBarValue="true"
+            app:title="@string/termux_appearance_tint_intensity_title" />
+
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="@string/termux_appearance_others_category">
+
+        <SwitchPreferenceCompat
+            app:key="wallpaper_blur_extra_keys"
+            app:summaryOff="@string/termux_appearance_extra_keys_blur_off"
+            app:summaryOn="@string/termux_appearance_extra_keys_blur_on"
+            app:title="@string/termux_appearance_extra_keys_blur_title" />
+
+        <SwitchPreferenceCompat
+            app:key="wallpaper_blur_sessions_drawer"
+            app:summaryOff="@string/termux_appearance_sessions_blur_off"
+            app:summaryOn="@string/termux_appearance_sessions_blur_on"
+            app:title="@string/termux_appearance_sessions_blur_title" />
+
+    </PreferenceCategory>
 
 </PreferenceScreen>

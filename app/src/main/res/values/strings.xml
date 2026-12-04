@@ -82,7 +82,7 @@
     <string name="action_kill_process">Kill process (%d)</string>
     <string name="title_confirm_kill_process">Really kill this session?</string>
 
-    <string name="action_style_terminal">Style</string>
+    <string name="action_style_terminal">Fontes e esquemas de cores</string>
     <string name="action_appearance">Aparência</string>
     <string name="action_set_wallpaper">Definir papel de parede</string>
     <string name="action_remove_wallpaper">Remover papel de parede</string>
@@ -217,6 +217,9 @@
     <string name="termux_appearance_preferences_title">Aparência do Termux</string>
     <string name="termux_appearance_preferences_summary">Papel de parede e blur do terminal</string>
 
+        <!-- Wallpaper Category -->
+        <string name="termux_appearance_wallpaper_category">Papel de parede</string>
+
         <!-- Wallpaper Enabled -->
         <string name="termux_appearance_wallpaper_enabled_title">Exibir imagem de papel de parede</string>
         <string name="termux_appearance_wallpaper_enabled_off">A imagem de papel de parede não será exibida. (Padrão)</string>
@@ -232,6 +235,19 @@
 
         <!-- Tint Intensity -->
         <string name="termux_appearance_tint_intensity_title">Intensidade do tint</string>
+
+        <!-- Others Category -->
+        <string name="termux_appearance_others_category">Outros</string>
+
+        <!-- Extra Keys Blur -->
+        <string name="termux_appearance_extra_keys_blur_title">Blur nas extra-keys</string>
+        <string name="termux_appearance_extra_keys_blur_off">As extra-keys ficam sobre a cor de fundo do terminal.</string>
+        <string name="termux_appearance_extra_keys_blur_on">As extra-keys ficam sobre uma área desfocada do papel de parede.</string>
+
+        <!-- Sessions Drawer Blur -->
+        <string name="termux_appearance_sessions_blur_title">Blur no menu de sessões</string>
+        <string name="termux_appearance_sessions_blur_off">O menu de sessões fica sobre a cor de fundo do terminal.</string>
+        <string name="termux_appearance_sessions_blur_on">O menu de sessões fica sobre uma área desfocada do papel de parede.</string>
 
     <!-- Termux:API App Preferences -->
     <string name="termux_api_preferences_title">&TERMUX_API_APP_NAME;</string>

@@ -14,6 +14,7 @@ import androidx.preference.SwitchPreferenceCompat;
 
 import com.termux.R;
 import com.termux.app.TermuxActivity;
+import com.termux.app.terminal.TermuxWallpaperUtils;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_APP;
 
@@ -32,6 +33,8 @@ public class AppearancePreferencesFragment extends PreferenceFragmentCompat {
     private SwitchPreferenceCompat mBlurPreference;
     private SeekBarPreference mBlurRadiusPreference;
     private SeekBarPreference mTintIntensityPreference;
+    private SwitchPreferenceCompat mExtraKeysBlurPreference;
+    private SwitchPreferenceCompat mSessionsBlurPreference;
 
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
@@ -47,6 +50,8 @@ public class AppearancePreferencesFragment extends PreferenceFragmentCompat {
         mBlurPreference = findPreference(TERMUX_APP.KEY_WALLPAPER_BLUR_ENABLED);
         mBlurRadiusPreference = findPreference(TERMUX_APP.KEY_WALLPAPER_BLUR_RADIUS);
         mTintIntensityPreference = findPreference(TERMUX_APP.KEY_WALLPAPER_TINT_INTENSITY);
+        mExtraKeysBlurPreference = findPreference(TERMUX_APP.KEY_WALLPAPER_BLUR_EXTRA_KEYS);
+        mSessionsBlurPreference = findPreference(TERMUX_APP.KEY_WALLPAPER_BLUR_SESSIONS_DRAWER);
 
         if (mWallpaperPreference != null) {
             mWallpaperPreference.setOnPreferenceChangeListener((preference, newValue) -> {
@@ -78,6 +83,20 @@ public class AppearancePreferencesFragment extends PreferenceFragmentCompat {
             });
         }
 
+        if (mExtraKeysBlurPreference != null) {
+            mExtraKeysBlurPreference.setOnPreferenceChangeListener((preference, newValue) -> {
+                reloadWallpaper(false);
+                return true;
+            });
+        }
+
+        if (mSessionsBlurPreference != null) {
+            mSessionsBlurPreference.setOnPreferenceChangeListener((preference, newValue) -> {
+                reloadWallpaper(false);
+                return true;
+            });
+        }
+
         updateEnabledStates();
     }
 
@@ -89,11 +108,14 @@ public class AppearancePreferencesFragment extends PreferenceFragmentCompat {
 
     private void updateEnabledStates() {
         boolean wallpaperEnabled = mWallpaperPreference != null && mWallpaperPreference.isChecked();
-        boolean blurEnabled = wallpaperEnabled && mBlurPreference != null && mBlurPreference.isChecked();
+        boolean wallpaperAvailable = wallpaperEnabled && TermuxWallpaperUtils.hasWallpaper();
+        boolean blurEnabled = wallpaperAvailable && mBlurPreference != null && mBlurPreference.isChecked();
 
-        if (mBlurPreference != null) mBlurPreference.setEnabled(wallpaperEnabled);
+        if (mBlurPreference != null) mBlurPreference.setEnabled(wallpaperAvailable);
         if (mBlurRadiusPreference != null) mBlurRadiusPreference.setEnabled(blurEnabled);
         if (mTintIntensityPreference != null) mTintIntensityPreference.setEnabled(blurEnabled);
+        if (mExtraKeysBlurPreference != null) mExtraKeysBlurPreference.setEnabled(wallpaperAvailable);
+        if (mSessionsBlurPreference != null) mSessionsBlurPreference.setEnabled(wallpaperAvailable);
     }
 
     private void reloadWallpaper(boolean debounce) {
@@ -136,6 +158,12 @@ class AppearancePreferencesDataStore extends PreferenceDataStore {
             case TERMUX_APP.KEY_WALLPAPER_BLUR_ENABLED:
                 mPreferences.setWallpaperBlurEnabled(value);
                 break;
+            case TERMUX_APP.KEY_WALLPAPER_BLUR_EXTRA_KEYS:
+                mPreferences.setWallpaperExtraKeysBlurEnabled(value);
+                break;
+            case TERMUX_APP.KEY_WALLPAPER_BLUR_SESSIONS_DRAWER:
+                mPreferences.setWallpaperSessionsDrawerBlurEnabled(value);
+                break;
             default:
                 break;
         }
@@ -150,6 +178,10 @@ class AppearancePreferencesDataStore extends PreferenceDataStore {
                 return mPreferences.isWallpaperEnabled();
             case TERMUX_APP.KEY_WALLPAPER_BLUR_ENABLED:
                 return mPreferences.isWallpaperBlurEnabled();
+            case TERMUX_APP.KEY_WALLPAPER_BLUR_EXTRA_KEYS:
+                return mPreferences.isWallpaperExtraKeysBlurEnabled();
+            case TERMUX_APP.KEY_WALLPAPER_BLUR_SESSIONS_DRAWER:
+                return mPreferences.isWallpaperSessionsDrawerBlurEnabled();
             default:
                 return defValue;
         }

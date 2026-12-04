@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -17,6 +18,7 @@ import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.widget.Toolbar;
+import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.termux.R;
@@ -71,6 +73,29 @@ public final class TermuxAppTheme {
     /** Returns the current terminal background color, used as the wallpaper tint color. */
     public static int getTerminalBackgroundColor() {
         return TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND];
+    }
+
+    /** Returns the terminal background color, from colors.properties or the default palette. */
+    public static int getBackgroundColor(Context context) {
+        Colors colors = load(context);
+        if (colors.active) return colors.background;
+        return getTerminalBackgroundColor();
+    }
+
+    /** Returns the drawer surface color, from colors.properties or the app theme. */
+    public static int getSurfaceColor(Context context) {
+        Colors colors = load(context);
+        if (colors.active) return colors.surface;
+        return resolveThemeColor(context, R.attr.termuxActivityDrawerBackground, Color.BLACK);
+    }
+
+    private static int resolveThemeColor(Context context, int attr, int fallback) {
+        TypedValue value = new TypedValue();
+        if (!context.getTheme().resolveAttribute(attr, value, true)) return fallback;
+        if (value.type >= TypedValue.TYPE_FIRST_COLOR_INT && value.type <= TypedValue.TYPE_LAST_COLOR_INT)
+            return value.data;
+        if (value.resourceId != 0) return ContextCompat.getColor(context, value.resourceId);
+        return fallback;
     }
 
     /** Load the current palette from disk. */

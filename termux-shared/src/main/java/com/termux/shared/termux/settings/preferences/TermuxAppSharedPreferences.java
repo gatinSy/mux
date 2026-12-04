@@ -272,6 +272,22 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
             Math.min(100, Math.max(0, value)), false);
     }
 
+    public boolean isWallpaperExtraKeysBlurEnabled() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_WALLPAPER_BLUR_EXTRA_KEYS, TERMUX_APP.DEFAULT_VALUE_WALLPAPER_BLUR_EXTRA_KEYS);
+    }
+
+    public void setWallpaperExtraKeysBlurEnabled(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_WALLPAPER_BLUR_EXTRA_KEYS, value, false);
+    }
+
+    public boolean isWallpaperSessionsDrawerBlurEnabled() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_WALLPAPER_BLUR_SESSIONS_DRAWER, TERMUX_APP.DEFAULT_VALUE_WALLPAPER_BLUR_SESSIONS_DRAWER);
+    }
+
+    public void setWallpaperSessionsDrawerBlurEnabled(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_WALLPAPER_BLUR_SESSIONS_DRAWER, value, false);
+    }
+
     /** Migrate legacy wallpaper preferences and clamp values that are out of range. */
     private void migrateWallpaperPreferences() {
         try {

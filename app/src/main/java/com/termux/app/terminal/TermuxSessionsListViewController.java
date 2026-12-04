@@ -61,7 +61,7 @@ public class TermuxSessionsListViewController extends ArrayAdapter<TermuxSession
 
         TermuxAppTheme.Colors themeColors = TermuxAppTheme.load(mActivity);
 
-        if (themeColors.active) {
+        if (themeColors.active || mActivity.isSessionsDrawerBlurActive()) {
             sessionTitleView.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         } else if (shouldEnableDarkTheme) {
             sessionTitleView.setBackground(

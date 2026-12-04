@@ -206,6 +206,18 @@ public final class TermuxPreferenceConstants {
         public static final String KEY_WALLPAPER_TINT_INTENSITY = "wallpaper_tint_intensity";
         public static final int DEFAULT_VALUE_WALLPAPER_TINT_INTENSITY = 0;
 
+        /**
+         * Defines the key for whether the extra keys row is drawn over a blurred wallpaper region.
+         */
+        public static final String KEY_WALLPAPER_BLUR_EXTRA_KEYS = "wallpaper_blur_extra_keys";
+        public static final boolean DEFAULT_VALUE_WALLPAPER_BLUR_EXTRA_KEYS = false;
+
+        /**
+         * Defines the key for whether the sessions drawer is drawn over a blurred wallpaper region.
+         */
+        public static final String KEY_WALLPAPER_BLUR_SESSIONS_DRAWER = "wallpaper_blur_sessions_drawer";
+        public static final boolean DEFAULT_VALUE_WALLPAPER_BLUR_SESSIONS_DRAWER = false;
+
         /** Legacy keys that are migrated and removed. */
         public static final String LEGACY_KEY_WALLPAPER_BLUR_TINT_COLOR = "wallpaper_blur_tint_color";
         public static final String LEGACY_KEY_WALLPAPER_BLUR_TINT_ALPHA = "wallpaper_blur_tint_alpha";
