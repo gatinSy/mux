@@ -1,5 +1,7 @@
 package com.termux.app.terminal.io;
 
+import android.graphics.drawable.ColorDrawable;
+import android.os.Build;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -60,13 +62,18 @@ public class TerminalToolbarViewPager {
                 layout = inflater.inflate(R.layout.view_terminal_toolbar_text_input, collection, false);
                 final EditText editText = layout.findViewById(R.id.terminal_toolbar_text_input);
 
+                // The pager background provides the blur, so the text page must stay transparent.
+                editText.setBackground(null);
                 TermuxAppTheme.Colors colors = TermuxAppTheme.load(mActivity);
                 if (colors.active) {
-                    editText.setBackgroundColor(colors.surface);
                     editText.setTextColor(colors.textPrimary);
                     editText.setHintTextColor(colors.textSecondary);
+                    editText.setHighlightColor(colors.accent);
+                    applyCursorColor(editText, colors.textPrimary);
                 } else {
-                    editText.setBackgroundColor(android.graphics.Color.BLACK);
+                    editText.setTextColor(android.graphics.Color.WHITE);
+                    editText.setHintTextColor(0x99ffffff);
+                    applyCursorColor(editText, android.graphics.Color.WHITE);
                 }
 
                 if (mSavedTextInput != null) {
@@ -96,6 +103,13 @@ public class TerminalToolbarViewPager {
         @Override
         public void destroyItem(@NonNull ViewGroup collection, int position, @NonNull Object view) {
             collection.removeView((View) view);
+        }
+
+        /** Tint the text input cursor so it stays readable over the blurred page background. */
+        private static void applyCursorColor(EditText editText, int color) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                editText.setTextCursorDrawable(new ColorDrawable(color));
+            }
         }
 
     }

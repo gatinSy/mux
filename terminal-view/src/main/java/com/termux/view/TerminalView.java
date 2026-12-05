@@ -89,9 +89,11 @@ public final class TerminalView extends View {
     private static final float SMOOTH_CURSOR_SHORT_DURATION_SECONDS = 0.04f;
     private static final float SMOOTH_CURSOR_TRAIL_SIZE = 0.7f;
     private static final float SMOOTH_CURSOR_SNAP_DISTANCE_PX = 0.5f;
+    private static final long SMOOTH_CURSOR_PULSE_FRAME_MILLIS = 33;
+    private static final int SMOOTH_CURSOR_COLOR = Color.WHITE;
 
     private boolean mSmoothCursorEnabled;
-    private int mSmoothCursorColor = Color.WHITE;
+    private int mSmoothCursorOpacity = 100;
     private int mSmoothCursorBlinkRate;
     private boolean mSmoothCursorGlowEnabled;
     private int mSmoothCursorGlowIntensity;
@@ -112,20 +114,26 @@ public final class TerminalView extends View {
     private int mSmoothCursorLastRow = -1;
     private int mSmoothCursorLastCol = -1;
     private int mSmoothCursorLastStyle = -1;
-    private int mSmoothCursorLastTopRow = Integer.MIN_VALUE;
+    private float mSmoothCursorLastTopRowFloat = Float.NaN;
     private long mSmoothCursorLastFrameNanos;
     private float mSmoothCursorBlinkPhase;
     private float mSmoothCursorVisibility = 1.f;
     private boolean mSmoothCursorFrameScheduled;
     private boolean mSmoothCursorGlowPulse;
+    private boolean mSmoothCursorSnapNext;
     private RadialGradient mSmoothCursorGlowGradient;
-    private int mSmoothCursorGlowGradientColor;
     private float mSmoothCursorGlowGradientRadius;
 
     private final Choreographer.FrameCallback mSmoothCursorFrameCallback = this::onSmoothCursorFrame;
 
     /** The top row of text to display. Ranges from -activeTranscriptRows to 0. */
     int mTopRow;
+    /** Draw the extra terminal row behind the bottom padding, so the live blur samples text. */
+    private boolean mDrawBehindBottomPadding;
+    private boolean mLastAlternateBufferActive;
+    private boolean mSmoothCursorPaused;
+    private long mSmoothCursorLastPulseFrameMillis;
+
     int[] mDefaultSelectors = new int[]{-1,-1,-1,-1};
 
     float mScaleFactor = 1.f;
@@ -258,8 +266,12 @@ public final class TerminalView extends View {
                 if (!mScroller.isFinished()) return true;
 
                 final boolean mouseTrackingAtStartOfFling = mEmulator.isMouseTrackingActive();
+                // The alternate buffer has no scrollback, so a fling must keep sending row events.
+                // Without this a flick in a TUI did nothing.
+                final boolean alternateBufferAtStartOfFling = mEmulator.isAlternateBufferActive();
+                final boolean rowEventFling = mouseTrackingAtStartOfFling || alternateBufferAtStartOfFling;
                 float SCALE = 0.25f;
-                if (mouseTrackingAtStartOfFling) {
+                if (rowEventFling) {
                     mScroller.fling(0, 0, 0, -(int) (velocityY * SCALE), 0, 0, -mEmulator.mRows / 2, mEmulator.mRows / 2);
                 } else {
                     mScroller.fling(0, mTopRow, 0, -(int) (velocityY * SCALE), 0, 0, -mEmulator.getScreen().getActiveTranscriptRows(), 0);
@@ -274,10 +286,14 @@ public final class TerminalView extends View {
                             mScroller.abortAnimation();
                             return;
                         }
+                        if (alternateBufferAtStartOfFling != mEmulator.isAlternateBufferActive()) {
+                            mScroller.abortAnimation();
+                            return;
+                        }
                         if (mScroller.isFinished()) return;
                         boolean more = mScroller.computeScrollOffset();
                         int newY = mScroller.getCurrY();
-                        int diff = mouseTrackingAtStartOfFling ? (newY - mLastY) : (newY - mTopRow);
+                        int diff = rowEventFling ? (newY - mLastY) : (newY - mTopRow);
                         doScroll(e2, diff);
                         mLastY = newY;
                         if (more) post(this);
@@ -342,14 +358,14 @@ public final class TerminalView extends View {
 
     @Override
     public void invalidate(Rect dirty) {
+        // Partial invalidations are used by cursor and selection animations, which do not change
+        // the terminal content sampled by the live blur.
         super.invalidate(dirty);
-        notifyInvalidated();
     }
 
     @Override
     public void invalidate(int l, int t, int r, int b) {
         super.invalidate(l, t, r, b);
-        notifyInvalidated();
     }
 
     private void notifyInvalidated() {
@@ -544,6 +560,20 @@ public final class TerminalView extends View {
     public void onScreenUpdated(boolean skipScrolling) {
         if (mEmulator == null) return;
 
+        boolean alternateBufferActive = mEmulator.isAlternateBufferActive();
+        if (alternateBufferActive != mLastAlternateBufferActive) {
+            mLastAlternateBufferActive = alternateBufferActive;
+            mScroller.forceFinished(true);
+            mScrollRemainder = 0f;
+            setTopRow(0);
+            mSmoothCursorSnapNext = true;
+        }
+
+        if (mEmulator.mScreenCleared) {
+            mEmulator.mScreenCleared = false;
+            mSmoothCursorSnapNext = true;
+        }
+
         int rowsInHistory = mEmulator.getScreen().getActiveTranscriptRows();
         if (mTopRow < -rowsInHistory) setTopRow(-rowsInHistory);
 
@@ -598,12 +628,18 @@ public final class TerminalView extends View {
      * @param textSize the new font size, in density-independent pixels.
      */
     public void setTextSize(int textSize) {
-        mRenderer = new TerminalRenderer(textSize, mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface);
+        mRenderer = new TerminalRenderer(textSize, mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface,
+            mRenderer == null ? null : mRenderer.mItalicTypeface);
         updateSize();
     }
 
     public void setTypeface(Typeface newTypeface) {
-        mRenderer = new TerminalRenderer(mRenderer.mTextSize, newTypeface);
+        setTypeface(newTypeface, null);
+    }
+
+    /** Set the normal typeface and an optional separate italic typeface. */
+    public void setTypeface(Typeface newTypeface, @Nullable Typeface newItalicTypeface) {
+        mRenderer = new TerminalRenderer(mRenderer.mTextSize, newTypeface, newItalicTypeface);
         updateSize();
         invalidate();
     }
@@ -668,7 +704,8 @@ public final class TerminalView extends View {
                 // e.g. less, which shifts to the alt screen without mouse handling.
                 handleKeyCode(up ? KeyEvent.KEYCODE_DPAD_UP : KeyEvent.KEYCODE_DPAD_DOWN, 0);
             } else {
-                setTopRow(Math.min(0, Math.max(-(mEmulator.getScreen().getActiveTranscriptRows()), mTopRow + (up ? -1 : 1))));
+                int targetRow = Math.min(0, Math.max(-(mEmulator.getScreen().getActiveTranscriptRows()), mTopRow + (up ? -1 : 1)));
+                setTopRow(targetRow);
                 if (!awakenScrollBars()) invalidate();
             }
         }
@@ -1081,6 +1118,12 @@ public final class TerminalView extends View {
             mEmulator = mTermSession.getEmulator();
             mClient.onEmulatorSet();
 
+            // A resize or session switch is an extreme change, so place the cursor directly.
+            mSmoothCursorSnapNext = true;
+            mScrollRemainder = 0f;
+            if (mEmulator != null)
+                mLastAlternateBufferActive = mEmulator.isAlternateBufferActive();
+
             // Update mTerminalCursorBlinkerRunnable inner class mEmulator on session change
             if (mTerminalCursorBlinkerRunnable != null)
                 mTerminalCursorBlinkerRunnable.setEmulator(mEmulator);
@@ -1114,14 +1157,17 @@ public final class TerminalView extends View {
                 mTextSelectionCursorController.getSelectors(sel);
             }
 
-            mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3],
-                !mSmoothCursorEnabled);
+            mRenderer.render(mEmulator, canvas, mTopRow,
+                sel[0], sel[1], sel[2], sel[3], !mSmoothCursorEnabled,
+                mDrawBehindBottomPadding ? getBottomOverdrawRows() : 0);
 
             if (mSmoothCursorEnabled) {
                 boolean targetChanged = updateSmoothCursorTarget(true);
                 drawSmoothCursor(canvas);
-                if (targetChanged || mSmoothCursorMoving || mSmoothCursorBlinkRate > 0
-                    || (mSmoothCursorGlowEnabled && mSmoothCursorGlowPulse)) {
+                boolean cursorVisible = mEmulator.isCursorEnabled();
+                if (targetChanged || mSmoothCursorMoving
+                    || (cursorVisible && (mSmoothCursorBlinkRate > 0
+                        || (mSmoothCursorGlowEnabled && mSmoothCursorGlowPulse)))) {
                     scheduleSmoothCursorFrame();
                 }
             }
@@ -1158,6 +1204,35 @@ public final class TerminalView extends View {
         return Math.round((cy - mTopRow) * mRenderer.mFontLineSpacing);
     }
 
+    /** Top row currently drawn. */
+    public float getTopRowFloat() {
+        return mTopRow;
+    }
+
+    /** Extra rows drawn below the viewport, inside the bottom padding used by the extra keys bar. */
+    private int getBottomOverdrawRows() {
+        int padding = getPaddingBottom();
+        if (padding <= 0 || mRenderer == null) return 0;
+        return (int) Math.ceil(padding / (float) mRenderer.mFontLineSpacing);
+    }
+
+    /**
+     * Pixels left between the last full terminal row and the bottom inset. When this is positive,
+     * a strip of background can remain just above a bar of the given height. The caller can grow
+     * the bar by this amount so it covers the strip and stays flush with the last row.
+     */
+    public int getBottomRemainderForInset(int inset) {
+        if (mRenderer == null || getHeight() <= 0) return 0;
+        int contentHeight = getHeight() - inset;
+        if (contentHeight <= 0) return 0;
+        int spacing = mRenderer.getFontLineSpacing();
+        int ascent = mRenderer.getFontLineSpacingAndAscent();
+        int rows = Math.max(4, (contentHeight - ascent) / spacing);
+        int usedHeight = rows * spacing + ascent;
+        int remainder = contentHeight - usedHeight;
+        return remainder > 0 && remainder < spacing ? remainder : 0;
+    }
+
     public int getTopRow() {
         return mTopRow;
     }
@@ -1167,13 +1242,37 @@ public final class TerminalView extends View {
     }
 
     public void setTopRow(int topRow, boolean updateEmulator) {
+        setTopRowInternal(topRow, updateEmulator);
+    }
+
+    private void setTopRowInternal(int topRow, boolean updateEmulator) {
         mTopRow = topRow;
         if (updateEmulator && mEmulator != null) {
             mEmulator.setTopRow(mTopRow);
         }
     }
 
+    /**
+     * Let the terminal draw past its bottom padding, so text stays visible under the extra keys
+     * bar. The emulator row count still excludes the padding.
+     */
+    public void setDrawBehindBottomPadding(boolean enabled) {
+        if (mDrawBehindBottomPadding == enabled) return;
+        mDrawBehindBottomPadding = enabled;
+        invalidate();
+    }
 
+    /** Pause cursor animations while the activity is not in the foreground. */
+    public void setAnimationsPaused(boolean paused) {
+        if (mSmoothCursorPaused == paused) return;
+        mSmoothCursorPaused = paused;
+        if (paused) {
+            stopSmoothCursorFrame();
+        } else if (mSmoothCursorEnabled) {
+            mSmoothCursorLastFrameNanos = 0L;
+            scheduleSmoothCursorFrame();
+        }
+    }
 
     /**
      * Define functions required for AutoFill API
@@ -1304,10 +1403,11 @@ public final class TerminalView extends View {
         mSmoothCursorEnabled = enabled;
         mSmoothCursorTargetValid = false;
         mSmoothCursorMoving = false;
+        mSmoothCursorSnapNext = false;
         mSmoothCursorLastRow = -1;
         mSmoothCursorLastCol = -1;
         mSmoothCursorLastStyle = -1;
-        mSmoothCursorLastTopRow = Integer.MIN_VALUE;
+        mSmoothCursorLastTopRowFloat = Float.NaN;
 
         if (!enabled) {
             stopSmoothCursorFrame();
@@ -1318,12 +1418,11 @@ public final class TerminalView extends View {
         invalidate();
     }
 
-    /** Set the cursor color used by the animated cursor. */
-    public void setSmoothCursorColor(int color) {
-        color |= 0xff000000;
-        if (mSmoothCursorColor == color) return;
-        mSmoothCursorColor = color;
-        mSmoothCursorGlowGradient = null;
+    /** Set the cursor body opacity, from 10 to 100 percent. The glow keeps its own intensity. */
+    public void setSmoothCursorOpacity(int opacity) {
+        int value = Math.min(100, Math.max(10, opacity));
+        if (mSmoothCursorOpacity == value) return;
+        mSmoothCursorOpacity = value;
         invalidateSmoothCursor();
     }
 
@@ -1372,25 +1471,34 @@ public final class TerminalView extends View {
     }
 
     private boolean updateSmoothCursorTarget(boolean animate) {
-        if (mEmulator == null || !mEmulator.isCursorEnabled() || mRenderer == null) {
+        if (mEmulator == null || mRenderer == null) {
             boolean hadTarget = mSmoothCursorTargetValid;
             mSmoothCursorTargetValid = false;
             mSmoothCursorMoving = false;
+            mSmoothCursorSnapNext = false;
             return hadTarget;
+        }
+
+        if (!mEmulator.isCursorEnabled()) {
+            // Keep the last visible position so the cursor animates from it when a TUI shows the
+            // cursor again instead of jumping to the new position. Show it solid on return.
+            mSmoothCursorMoving = false;
+            mSmoothCursorBlinkPhase = 0.f;
+            mSmoothCursorVisibility = 1.f;
+            return false;
         }
 
         final int row = mEmulator.getCursorRow();
         final int col = mEmulator.getCursorCol();
         final int style = mEmulator.getCursorStyle();
         if (mSmoothCursorTargetValid && row == mSmoothCursorLastRow && col == mSmoothCursorLastCol
-            && style == mSmoothCursorLastStyle && mTopRow == mSmoothCursorLastTopRow) {
+            && style == mSmoothCursorLastStyle
+            && mTopRow == mSmoothCursorLastTopRowFloat) {
             return false;
         }
 
         computeSmoothCursorTarget(row, col, style);
 
-        final float spacing = mRenderer.mFontLineSpacing;
-        final float fontWidth = mRenderer.mFontWidth;
         final boolean hadTarget = mSmoothCursorTargetValid;
         final float currentCenterX = (mSmoothCursorCorners[0] + mSmoothCursorCorners[2]) * 0.5f;
         final float currentCenterY = (mSmoothCursorCorners[1] + mSmoothCursorCorners[5]) * 0.5f;
@@ -1398,9 +1506,10 @@ public final class TerminalView extends View {
         final float targetCenterY = (mSmoothCursorTargets[1] + mSmoothCursorTargets[5]) * 0.5f;
         final float dx = targetCenterX - currentCenterX;
         final float dy = targetCenterY - currentCenterY;
-        final boolean largeJump = Math.abs(dy) > spacing * 8f || Math.abs(dx) > fontWidth * 40f;
 
-        if (!hadTarget || !animate || largeJump) {
+        boolean snap = !hadTarget || !animate || mSmoothCursorSnapNext;
+        mSmoothCursorSnapNext = false;
+        if (snap) {
             System.arraycopy(mSmoothCursorTargets, 0, mSmoothCursorCorners, 0, mSmoothCursorCorners.length);
             mSmoothCursorMoving = false;
         } else {
@@ -1410,7 +1519,7 @@ public final class TerminalView extends View {
         mSmoothCursorLastRow = row;
         mSmoothCursorLastCol = col;
         mSmoothCursorLastStyle = style;
-        mSmoothCursorLastTopRow = mTopRow;
+        mSmoothCursorLastTopRowFloat = mTopRow;
         mSmoothCursorTargetValid = true;
         mSmoothCursorBlinkPhase = 0.f;
         mSmoothCursorVisibility = 1.f;
@@ -1464,12 +1573,15 @@ public final class TerminalView extends View {
         }
 
         mSmoothCursorMoving = true;
-        mSmoothCursorLastFrameNanos = 0L;
     }
 
     private void onSmoothCursorFrame(long frameTimeNanos) {
         mSmoothCursorFrameScheduled = false;
-        if (!mSmoothCursorEnabled || !isAttachedToWindow()) return;
+        if (!mSmoothCursorEnabled || !isAttachedToWindow() || mSmoothCursorPaused || !isShown()) return;
+        if (mEmulator == null || !mEmulator.isCursorEnabled()) {
+            mSmoothCursorMoving = false;
+            return;
+        }
 
         float deltaSeconds = mSmoothCursorLastFrameNanos == 0L ? 0.f
             : (frameTimeNanos - mSmoothCursorLastFrameNanos) / 1_000_000_000.f;
@@ -1515,12 +1627,26 @@ public final class TerminalView extends View {
 
         if (mSmoothCursorGlowEnabled && mSmoothCursorGlowPulse) needsFrame = true;
 
+        // The glow pulse is a slow ambient effect, so cap it at roughly 30 fps while the cursor
+        // itself is idle to cut CPU and GPU work in half.
+        boolean pulseOnlyFrame = !mSmoothCursorMoving && mSmoothCursorBlinkRate <= 0
+            && mSmoothCursorGlowEnabled && mSmoothCursorGlowPulse;
+        if (pulseOnlyFrame) {
+            long now = SystemClock.uptimeMillis();
+            if (now - mSmoothCursorLastPulseFrameMillis < SMOOTH_CURSOR_PULSE_FRAME_MILLIS) {
+                scheduleSmoothCursorFrame();
+                return;
+            }
+            mSmoothCursorLastPulseFrameMillis = now;
+        }
+
         invalidateSmoothCursor();
         if (needsFrame) scheduleSmoothCursorFrame();
     }
 
     private void scheduleSmoothCursorFrame() {
-        if (mSmoothCursorFrameScheduled || !mSmoothCursorEnabled || !isAttachedToWindow()) return;
+        if (mSmoothCursorFrameScheduled || !mSmoothCursorEnabled || mSmoothCursorPaused
+            || !isAttachedToWindow()) return;
         mSmoothCursorFrameScheduled = true;
         Choreographer.getInstance().postFrameCallback(mSmoothCursorFrameCallback);
     }
@@ -1578,9 +1704,10 @@ public final class TerminalView extends View {
         if (mSmoothCursorVisibility <= 0.01f) return;
 
         updateSmoothCursorBounds();
+        if (mSmoothCursorBounds.bottom < 0f || mSmoothCursorBounds.top > getHeight()) return;
 
-        int alpha = Math.round(255.f * mSmoothCursorVisibility);
-        if (mSmoothCursorGlowEnabled && mSmoothCursorGlowRadius > 0.f) drawSmoothCursorGlow(canvas, alpha);
+        int visibilityAlpha = Math.round(255.f * mSmoothCursorVisibility);
+        if (mSmoothCursorGlowEnabled && mSmoothCursorGlowRadius > 0.f) drawSmoothCursorGlow(canvas, visibilityAlpha);
 
         mSmoothCursorPath.reset();
         mSmoothCursorPath.moveTo(mSmoothCursorCorners[0], mSmoothCursorCorners[1]);
@@ -1589,10 +1716,13 @@ public final class TerminalView extends View {
         mSmoothCursorPath.lineTo(mSmoothCursorCorners[6], mSmoothCursorCorners[7]);
         mSmoothCursorPath.close();
 
-        mSmoothCursorPaint.setColor((alpha << 24) | (mSmoothCursorColor & 0x00ffffff));
+        int bodyAlpha = Math.round(visibilityAlpha * (mSmoothCursorOpacity / 100.f));
+        mSmoothCursorPaint.setColor((bodyAlpha << 24) | 0x00ffffff);
         canvas.drawPath(mSmoothCursorPath, mSmoothCursorPaint);
 
-        if (mEmulator.getCursorStyle() == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK) {
+        float effectiveOpacity = mSmoothCursorVisibility * (mSmoothCursorOpacity / 100.f);
+        if (mEmulator.getCursorStyle() == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK
+            && !mSmoothCursorMoving && effectiveOpacity >= 0.6f) {
             drawSmoothCursorText(canvas);
         }
     }
@@ -1615,7 +1745,8 @@ public final class TerminalView extends View {
 
         mSmoothCursorGlowPaint.setAlpha(alpha);
         canvas.save();
-        canvas.clipRect(0, 0, getWidth(), Math.max(0, getHeight() - getPaddingBottom()));
+        // Keep the glow inside the terminal drawing area so the live blur samples it as content.
+        canvas.clipRect(0, 0, getWidth(), getHeight());
         canvas.translate(mSmoothCursorBounds.centerX(), mSmoothCursorBounds.centerY());
         if (radiusScale != 1.f) canvas.scale(radiusScale, radiusScale);
         canvas.drawCircle(0.f, 0.f, mSmoothCursorGlowRadius, mSmoothCursorGlowPaint);
@@ -1624,16 +1755,13 @@ public final class TerminalView extends View {
 
     private void ensureSmoothCursorGlowGradient() {
         if (mSmoothCursorGlowGradient != null
-            && mSmoothCursorGlowGradientColor == mSmoothCursorColor
             && mSmoothCursorGlowGradientRadius == mSmoothCursorGlowRadius) {
             return;
         }
 
-        int color = mSmoothCursorColor | 0xff000000;
-        int transparent = color & 0x00ffffff;
+        int transparent = SMOOTH_CURSOR_COLOR & 0x00ffffff;
         mSmoothCursorGlowGradient = new RadialGradient(0.f, 0.f, mSmoothCursorGlowRadius,
-            new int[]{color, transparent}, new float[]{0.f, 1.f}, Shader.TileMode.CLAMP);
-        mSmoothCursorGlowGradientColor = mSmoothCursorColor;
+            new int[]{SMOOTH_CURSOR_COLOR, transparent}, new float[]{0.f, 1.f}, Shader.TileMode.CLAMP);
         mSmoothCursorGlowGradientRadius = mSmoothCursorGlowRadius;
         mSmoothCursorGlowPaint.setShader(mSmoothCursorGlowGradient);
     }
@@ -1645,8 +1773,8 @@ public final class TerminalView extends View {
         final int columns = mEmulator.mColumns;
         final int rows = mEmulator.mRows;
 
-        int firstRow = (int) Math.floor((mSmoothCursorBounds.top - offset) / spacing) + mTopRow;
-        int lastRow = (int) Math.floor((mSmoothCursorBounds.bottom - offset) / spacing) + mTopRow;
+        int firstRow = (int) Math.floor((mSmoothCursorBounds.top - offset) / spacing + mTopRow);
+        int lastRow = (int) Math.floor((mSmoothCursorBounds.bottom - offset) / spacing + mTopRow);
         int firstColumn = (int) Math.floor(mSmoothCursorBounds.left / fontWidth);
         int lastColumn = (int) Math.ceil(mSmoothCursorBounds.right / fontWidth) - 1;
 
@@ -1656,20 +1784,13 @@ public final class TerminalView extends View {
         lastColumn = Math.min(columns - 1, lastColumn);
         if (firstRow > lastRow || firstColumn > lastColumn) return;
 
-        TerminalBuffer screen = mEmulator.getScreen();
         int[] palette = mEmulator.mColors.mCurrentColors;
 
         canvas.save();
         canvas.clipPath(mSmoothCursorPath);
+        int background = palette[TextStyle.COLOR_INDEX_BACKGROUND];
         for (int row = firstRow; row <= lastRow; row++) {
-            TerminalRow lineObject = screen.allocateFullLineIfNecessary(screen.externalToInternalRow(row));
             for (int column = firstColumn; column <= lastColumn; ) {
-                long style = lineObject.getStyle(column);
-                int background = TextStyle.decodeBackColor(style);
-                if ((background & 0xff000000) != 0xff000000) {
-                    if (background >= 0 && background < palette.length) background = palette[background];
-                    else background = palette[TextStyle.COLOR_INDEX_BACKGROUND];
-                }
                 int consumed = mRenderer.drawCellText(canvas, mEmulator, mTopRow, row, column, background);
                 column += Math.max(1, consumed);
             }

@@ -51,7 +51,7 @@ public final class StackBlur {
             }
 
             bitmap.getPixels(mPixels, 0, width, 0, 0, width, height);
-            blur(mPixels, width, height, clampedRadius, this);
+            StackBlur.blur(mPixels, width, height, clampedRadius, this);
             bitmap.setPixels(mPixels, 0, width, 0, 0, width, height);
         }
 

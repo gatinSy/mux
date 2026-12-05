@@ -296,12 +296,14 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_CURSOR_SMOOTH_ENABLED, value, false);
     }
 
-    public String getCursorColor() {
-        return SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_CURSOR_COLOR, TERMUX_APP.DEFAULT_VALUE_CURSOR_COLOR, false);
+    public int getCursorOpacity() {
+        int value = SharedPreferenceUtils.getInt(mSharedPreferences, TERMUX_APP.KEY_CURSOR_OPACITY, TERMUX_APP.DEFAULT_VALUE_CURSOR_OPACITY);
+        return Math.min(TERMUX_APP.MAX_VALUE_CURSOR_OPACITY, Math.max(TERMUX_APP.MIN_VALUE_CURSOR_OPACITY, value));
     }
 
-    public void setCursorColor(String value) {
-        SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_APP.KEY_CURSOR_COLOR, value, false);
+    public void setCursorOpacity(int value) {
+        SharedPreferenceUtils.setInt(mSharedPreferences, TERMUX_APP.KEY_CURSOR_OPACITY,
+            Math.min(TERMUX_APP.MAX_VALUE_CURSOR_OPACITY, Math.max(TERMUX_APP.MIN_VALUE_CURSOR_OPACITY, value)), false);
     }
 
     public int getCursorBlinkRate() {

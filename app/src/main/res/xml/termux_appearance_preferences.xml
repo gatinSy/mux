@@ -42,12 +42,13 @@
             app:summaryOn="@string/termux_appearance_cursor_smooth_on"
             app:title="@string/termux_appearance_cursor_smooth_title" />
 
-        <ListPreference
-            app:key="cursor_color"
-            app:defaultValue="white"
-            android:entries="@array/termux_appearance_cursor_color_entries"
-            android:entryValues="@array/termux_appearance_cursor_color_values"
-            app:title="@string/termux_appearance_cursor_color_title" />
+        <SeekBarPreference
+            app:key="cursor_opacity"
+            android:max="100"
+            app:defaultValue="100"
+            app:min="10"
+            app:showSeekBarValue="true"
+            app:title="@string/termux_appearance_cursor_opacity_title" />
 
         <SeekBarPreference
             app:key="cursor_blink_rate"

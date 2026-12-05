@@ -144,6 +144,12 @@ public final class TermuxLiveBlurController {
         requestUpdate();
     }
 
+    /** Called every frame while a blurred panel is moving, without recapturing the content. */
+    public void onPanelMoved() {
+        if (mExtraKeysDrawable != null) mExtraKeysDrawable.invalidateSelf();
+        if (mDrawerDrawable != null) mDrawerDrawable.invalidateSelf();
+    }
+
     /** Release the captured buffers. */
     public void release() {
         mHandler.removeCallbacks(mInvalidateRunnable);
@@ -198,14 +204,13 @@ public final class TermuxLiveBlurController {
     private void drawBorder(Canvas canvas, Rect bounds, int edge) {
         if ((mBorderColor >>> 24) == 0 || mBorderWidth <= 0) return;
 
+        // The extra keys panel has no border: a line along its top edge looked like a thin strip
+        // of background above the bar.
+        if (edge != TermuxBlurBackgroundDrawable.EDGE_RIGHT) return;
+
         mBorderPaint.setColor(mBorderColor);
-        if (edge == TermuxBlurBackgroundDrawable.EDGE_TOP) {
-            float y = bounds.top + mBorderWidth * 0.5f;
-            canvas.drawLine(bounds.left, y, bounds.right, y, mBorderPaint);
-        } else if (edge == TermuxBlurBackgroundDrawable.EDGE_RIGHT) {
-            float x = bounds.right - mBorderWidth * 0.5f;
-            canvas.drawLine(x, bounds.top, x, bounds.bottom, mBorderPaint);
-        }
+        float x = bounds.right - mBorderWidth * 0.5f;
+        canvas.drawLine(x, bounds.top, x, bounds.bottom, mBorderPaint);
     }
 
     private void ensureContent(boolean hardware) {
@@ -281,23 +286,29 @@ public final class TermuxLiveBlurController {
         panel.getLocationInWindow(mPanelLocation);
         mTerminalView.getLocationInWindow(mTerminalLocation);
 
-        float inverseScale = 1.f / FALLBACK_SCALE;
-        float sourceLeft = (mPanelLocation[0] - mTerminalLocation[0] + bounds.left) * inverseScale;
-        float sourceTop = (mPanelLocation[1] - mTerminalLocation[1] + bounds.top) * inverseScale;
-        float sourceRight = (mPanelLocation[0] - mTerminalLocation[0] + bounds.right) * inverseScale;
-        float sourceBottom = (mPanelLocation[1] - mTerminalLocation[1] + bounds.bottom) * inverseScale;
+        // Work in integer terminal coordinates and draw the sampled bitmap exactly into the panel
+        // bounds. Floating point source math used to leave a one pixel unblurred strip at the top.
+        int left = mPanelLocation[0] - mTerminalLocation[0] + bounds.left;
+        int top = mPanelLocation[1] - mTerminalLocation[1] + bounds.top;
+        int right = mPanelLocation[0] - mTerminalLocation[0] + bounds.right;
+        int bottom = mPanelLocation[1] - mTerminalLocation[1] + bounds.bottom;
 
-        mSourceRect.set((int) Math.floor(sourceLeft), (int) Math.floor(sourceTop),
-            (int) Math.ceil(sourceRight), (int) Math.ceil(sourceBottom));
+        mSourceRect.set(
+            floorDiv(left, FALLBACK_SCALE),
+            floorDiv(top, FALLBACK_SCALE),
+            (right + FALLBACK_SCALE - 1) / FALLBACK_SCALE,
+            (bottom + FALLBACK_SCALE - 1) / FALLBACK_SCALE);
         if (!mSourceRect.intersect(0, 0, bitmap.getWidth(), bitmap.getHeight())) return;
 
-        float destinationLeft = bounds.left + (mSourceRect.left - sourceLeft) * FALLBACK_SCALE;
-        float destinationTop = bounds.top + (mSourceRect.top - sourceTop) * FALLBACK_SCALE;
-        mDestinationRect.set(destinationLeft, destinationTop,
-            destinationLeft + mSourceRect.width() * FALLBACK_SCALE,
-            destinationTop + mSourceRect.height() * FALLBACK_SCALE);
-
+        mDestinationRect.set(bounds);
         canvas.drawBitmap(bitmap, mSourceRect, mDestinationRect, mBitmapPaint);
+    }
+
+    /** Integer floor division that also works below API 24, where Math.floorDiv is unavailable. */
+    private static int floorDiv(int value, int divisor) {
+        int quotient = value / divisor;
+        if (value % divisor != 0 && (value < 0) != (divisor < 0)) quotient--;
+        return quotient;
     }
 
     @RequiresApi(Build.VERSION_CODES.S)

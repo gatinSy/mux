@@ -225,13 +225,12 @@ public final class TermuxPreferenceConstants {
         public static final boolean DEFAULT_VALUE_CURSOR_SMOOTH_ENABLED = false;
 
         /**
-         * Defines the key for the cursor color. One of {@link #VALUE_CURSOR_COLOR_WHITE} or
-         * {@link #VALUE_CURSOR_COLOR_FOREGROUND}.
+         * Defines the key for the cursor body opacity, from 10 to 100 percent.
          */
-        public static final String KEY_CURSOR_COLOR = "cursor_color";
-        public static final String DEFAULT_VALUE_CURSOR_COLOR = "white";
-        public static final String VALUE_CURSOR_COLOR_WHITE = "white";
-        public static final String VALUE_CURSOR_COLOR_FOREGROUND = "foreground";
+        public static final String KEY_CURSOR_OPACITY = "cursor_opacity";
+        public static final int DEFAULT_VALUE_CURSOR_OPACITY = 100;
+        public static final int MIN_VALUE_CURSOR_OPACITY = 10;
+        public static final int MAX_VALUE_CURSOR_OPACITY = 100;
 
         /**
          * Defines the key for the smooth cursor blink rate in milliseconds. A value below 0 means

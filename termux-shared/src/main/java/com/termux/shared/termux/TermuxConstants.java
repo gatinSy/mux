@@ -772,6 +772,11 @@ public final class TermuxConstants {
     /** Termux app and Termux:Styling font.ttf file */
     public static final File TERMUX_FONT_FILE = new File(TERMUX_FONT_FILE_PATH);
 
+    /** Termux app optional italic font.ttf file path */
+    public static final String TERMUX_FONT_ITALIC_FILE_PATH = TERMUX_DATA_HOME_DIR_PATH + "/font-italic.ttf"; // Default: "/data/data/com.termux/files/home/.termux/font-italic.ttf"
+    /** Termux app optional italic font.ttf file */
+    public static final File TERMUX_FONT_ITALIC_FILE = new File(TERMUX_FONT_ITALIC_FILE_PATH);
+
     /** Termux app terminal background directory path */
     public static final String TERMUX_BACKGROUND_DIR_PATH = TERMUX_DATA_HOME_DIR_PATH + "/background"; // Default: "/data/data/com.termux/files/home/.termux/background"
     /** Termux app terminal background directory */

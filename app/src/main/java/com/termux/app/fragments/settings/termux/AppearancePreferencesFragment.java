@@ -6,8 +6,6 @@ import android.os.Handler;
 import android.os.Looper;
 
 import androidx.annotation.Keep;
-import androidx.annotation.Nullable;
-import androidx.preference.ListPreference;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceDataStore;
 import androidx.preference.PreferenceFragmentCompat;
@@ -41,7 +39,7 @@ public class AppearancePreferencesFragment extends PreferenceFragmentCompat {
     private SwitchPreferenceCompat mSessionsBlurPreference;
 
     private SwitchPreferenceCompat mSmoothCursorPreference;
-    private ListPreference mCursorColorPreference;
+    private SeekBarPreference mCursorOpacityPreference;
     private SeekBarPreference mCursorBlinkRatePreference;
     private Preference mCursorBlinkRateResetPreference;
     private SwitchPreferenceCompat mCursorGlowPreference;
@@ -67,7 +65,7 @@ public class AppearancePreferencesFragment extends PreferenceFragmentCompat {
         mSessionsBlurPreference = findPreference(TERMUX_APP.KEY_WALLPAPER_BLUR_SESSIONS_DRAWER);
 
         mSmoothCursorPreference = findPreference(TERMUX_APP.KEY_CURSOR_SMOOTH_ENABLED);
-        mCursorColorPreference = findPreference(TERMUX_APP.KEY_CURSOR_COLOR);
+        mCursorOpacityPreference = findPreference(TERMUX_APP.KEY_CURSOR_OPACITY);
         mCursorBlinkRatePreference = findPreference(TERMUX_APP.KEY_CURSOR_BLINK_RATE);
         mCursorBlinkRateResetPreference = findPreference("cursor_blink_rate_reset");
         mCursorGlowPreference = findPreference(TERMUX_APP.KEY_CURSOR_GLOW_ENABLED);
@@ -127,9 +125,9 @@ public class AppearancePreferencesFragment extends PreferenceFragmentCompat {
             });
         }
 
-        if (mCursorColorPreference != null) {
-            mCursorColorPreference.setOnPreferenceChangeListener((preference, newValue) -> {
-                reloadWallpaper(false);
+        if (mCursorOpacityPreference != null) {
+            mCursorOpacityPreference.setOnPreferenceChangeListener((preference, newValue) -> {
+                reloadWallpaper(true);
                 return true;
             });
         }
@@ -143,10 +141,10 @@ public class AppearancePreferencesFragment extends PreferenceFragmentCompat {
 
         if (mCursorBlinkRateResetPreference != null) {
             mCursorBlinkRateResetPreference.setOnPreferenceClickListener(preference -> {
-                Context context = getContext();
-                if (context == null) return false;
+                Context resetContext = getContext();
+                if (resetContext == null) return false;
                 int rate = TermuxAppSharedProperties.getProperties().getTerminalCursorBlinkRate();
-                AppearancePreferencesDataStore.getInstance(context).putInt(TERMUX_APP.KEY_CURSOR_BLINK_RATE, rate);
+                AppearancePreferencesDataStore.getInstance(resetContext).putInt(TERMUX_APP.KEY_CURSOR_BLINK_RATE, rate);
                 if (mCursorBlinkRatePreference != null) mCursorBlinkRatePreference.setValue(rate);
                 reloadWallpaper(false);
                 return true;
@@ -205,7 +203,7 @@ public class AppearancePreferencesFragment extends PreferenceFragmentCompat {
         boolean smoothCursorEnabled = mSmoothCursorPreference != null && mSmoothCursorPreference.isChecked();
         boolean glowEnabled = smoothCursorEnabled && mCursorGlowPreference != null && mCursorGlowPreference.isChecked();
 
-        if (mCursorColorPreference != null) mCursorColorPreference.setEnabled(smoothCursorEnabled);
+        if (mCursorOpacityPreference != null) mCursorOpacityPreference.setEnabled(smoothCursorEnabled);
         if (mCursorBlinkRatePreference != null) mCursorBlinkRatePreference.setEnabled(smoothCursorEnabled);
         if (mCursorBlinkRateResetPreference != null) mCursorBlinkRateResetPreference.setEnabled(smoothCursorEnabled);
         if (mCursorGlowPreference != null) mCursorGlowPreference.setEnabled(smoothCursorEnabled);
@@ -299,26 +297,6 @@ class AppearancePreferencesDataStore extends PreferenceDataStore {
     }
 
     @Override
-    public void putString(String key, @Nullable String value) {
-        if (mPreferences == null || key == null) return;
-
-        if (TERMUX_APP.KEY_CURSOR_COLOR.equals(key)) {
-            mPreferences.setCursorColor(value);
-        }
-    }
-
-    @Override
-    @Nullable
-    public String getString(String key, @Nullable String defValue) {
-        if (mPreferences == null || key == null) return defValue;
-
-        if (TERMUX_APP.KEY_CURSOR_COLOR.equals(key)) {
-            return mPreferences.getCursorColor();
-        }
-        return defValue;
-    }
-
-    @Override
     public void putInt(String key, int value) {
         if (mPreferences == null || key == null) return;
 
@@ -331,6 +309,9 @@ class AppearancePreferencesDataStore extends PreferenceDataStore {
                 break;
             case TERMUX_APP.KEY_CURSOR_BLINK_RATE:
                 mPreferences.setCursorBlinkRate(value);
+                break;
+            case TERMUX_APP.KEY_CURSOR_OPACITY:
+                mPreferences.setCursorOpacity(value);
                 break;
             case TERMUX_APP.KEY_CURSOR_GLOW_INTENSITY:
                 mPreferences.setCursorGlowIntensity(value);
@@ -357,6 +338,8 @@ class AppearancePreferencesDataStore extends PreferenceDataStore {
                 if (stored != Integer.MIN_VALUE) return stored;
                 return TermuxAppSharedProperties.getProperties().getTerminalCursorBlinkRate();
             }
+            case TERMUX_APP.KEY_CURSOR_OPACITY:
+                return mPreferences.getCursorOpacity();
             case TERMUX_APP.KEY_CURSOR_GLOW_INTENSITY:
                 return mPreferences.getCursorGlowIntensity();
             case TERMUX_APP.KEY_CURSOR_GLOW_RADIUS:
