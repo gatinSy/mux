@@ -90,6 +90,7 @@ public class MessageDialogUtils {
         });
 
         dialog.show();
+        DialogThemeUtils.apply(dialog);
     }
 
     public static void exitAppWithErrorMessage(Context context, String titleText, String messageText) {

@@ -9,6 +9,8 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.os.Build;
 
+import androidx.annotation.Nullable;
+
 import com.termux.terminal.TerminalBuffer;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalRow;
@@ -24,7 +26,11 @@ public final class TerminalRenderer {
 
     final int mTextSize;
     final Typeface mTypeface;
+    /** Optional separate italic typeface, or {@code null} to skew the normal typeface. */
+    @Nullable
+    final Typeface mItalicTypeface;
     private final Paint mTextPaint = new Paint();
+    private final Paint mItalicPaint = new Paint();
 
     /** The width of a single mono spaced character obtained by {@link Paint#measureText(String)} on a single 'X'. */
     final float mFontWidth;
@@ -38,12 +44,23 @@ public final class TerminalRenderer {
     private final float[] asciiMeasures = new float[127];
 
     public TerminalRenderer(int textSize, Typeface typeface) {
+        this(textSize, typeface, null);
+    }
+
+    public TerminalRenderer(int textSize, Typeface typeface, @Nullable Typeface italicTypeface) {
         mTextSize = textSize;
         mTypeface = typeface;
+        mItalicTypeface = italicTypeface;
 
         mTextPaint.setTypeface(typeface);
         mTextPaint.setAntiAlias(true);
         mTextPaint.setTextSize(textSize);
+
+        if (italicTypeface != null) {
+            mItalicPaint.setTypeface(italicTypeface);
+            mItalicPaint.setAntiAlias(true);
+            mItalicPaint.setTextSize(textSize);
+        }
 
         mFontLineSpacing = (int) Math.ceil(mTextPaint.getFontSpacing());
         mFontAscent = (int) Math.ceil(mTextPaint.ascent());
@@ -58,30 +75,44 @@ public final class TerminalRenderer {
     }
 
     /** Render the terminal to a canvas with at a specified row scroll, and an optional rectangular selection. */
-    public final void render(TerminalEmulator mEmulator, Canvas canvas, int topRow,
+    public final void render(TerminalEmulator emulator, Canvas canvas, int topRow,
                              int selectionY1, int selectionY2, int selectionX1, int selectionX2) {
-        final boolean reverseVideo = mEmulator.isReverseVideo();
-        final int endRow = topRow + mEmulator.mRows;
-        final int columns = mEmulator.mColumns;
-        final int cursorCol = mEmulator.getCursorCol();
-        final int cursorRow = mEmulator.getCursorRow();
-        final boolean cursorVisible = mEmulator.shouldCursorBeVisible();
-        final TerminalBuffer screen = mEmulator.getScreen();
-        final int[] palette = mEmulator.mColors.mCurrentColors;
-        final int cursorShape = mEmulator.getCursorStyle();
+        render(emulator, canvas, topRow, selectionY1, selectionY2, selectionX1, selectionX2,
+            true, 0);
+    }
+
+    /**
+     * Render the terminal plus up to {@code extraRows} of scrollback rows below the visible grid.
+     * The extra rows fill the inset behind the extra keys toolbar so scrolled content still passes
+     * under it; they are only drawn when the transcript has rows below the current viewport.
+     */
+    public final void render(TerminalEmulator emulator, Canvas canvas, int topRow,
+                             int selectionY1, int selectionY2, int selectionX1, int selectionX2,
+                             boolean drawCursor, int extraRows) {
+        final boolean reverseVideo = emulator.isReverseVideo();
+        final int columns = emulator.mColumns;
+        final int cursorCol = emulator.getCursorCol();
+        final int cursorRow = emulator.getCursorRow();
+        final boolean cursorVisible = drawCursor && emulator.shouldCursorBeVisible();
+        final TerminalBuffer screen = emulator.getScreen();
+        final int[] palette = emulator.mColors.mCurrentColors;
+        final int cursorShape = emulator.getCursorStyle();
+        final int firstRow = topRow;
+        // Only rows that exist below the viewport may be drawn into the toolbar inset.
+        final int allowedExtraRows = Math.max(0, Math.min(extraRows, -topRow));
+        final int endRow = firstRow + emulator.mRows + allowedExtraRows;
 
         if (reverseVideo)
             canvas.drawColor(palette[TextStyle.COLOR_INDEX_FOREGROUND], PorterDuff.Mode.SRC);
 
-        float heightOffset = mFontLineSpacingAndAscent;
-        for (int row = topRow; row < endRow; row++) {
-            heightOffset += mFontLineSpacing;
+        for (int row = firstRow; row < endRow; row++) {
+            final float heightOffset = mFontLineSpacingAndAscent + (row - topRow + 1.f) * mFontLineSpacing;
 
             final int cursorX = (row == cursorRow && cursorVisible) ? cursorCol : -1;
             int selx1 = -1, selx2 = -1;
             if (row >= selectionY1 && row <= selectionY2) {
                 if (row == selectionY1) selx1 = selectionX1;
-                selx2 = (row == selectionY2) ? selectionX2 : mEmulator.mColumns;
+                selx2 = (row == selectionY2) ? selectionX2 : columns;
             }
 
             TerminalRow lineObject = screen.allocateFullLineIfNecessary(screen.externalToInternalRow(row));
@@ -104,11 +135,11 @@ public final class TerminalRenderer {
                 final int codePoint = charIsHighsurrogate ? Character.toCodePoint(charAtIndex, line[currentCharIndex + 1]) : charAtIndex;
                 final long style = lineObject.getStyle(column);
                 if (TextStyle.isTerminalBitmap(style)) {
-                    Bitmap bitmap = mEmulator.getScreen().getSixelBitmap(style);
+                    Bitmap bitmap = screen.getSixelBitmap(style);
                     if (bitmap != null) {
                         float left = column * mFontWidth;
                         float top = heightOffset - mFontLineSpacing;
-                        Rect bitmapSrcRect = mEmulator.getScreen().getSixelRect(style);
+                        Rect bitmapSrcRect = screen.getSixelRect(style);
                         RectF bitmapDestRect = new RectF(left, top, left + mFontWidth, top + mFontLineSpacing);
                         canvas.drawBitmap(bitmap, bitmapSrcRect, bitmapDestRect, null);
                     }
@@ -140,7 +171,7 @@ public final class TerminalRenderer {
                     } else {
                         final int columnWidthSinceLastRun = column - lastRunStartColumn;
                         final int charsSinceLastRun = currentCharIndex - lastRunStartIndex;
-                        int cursorColor = lastRunInsideCursor ? mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_CURSOR] : 0;
+                        int cursorColor = lastRunInsideCursor ? palette[TextStyle.COLOR_INDEX_CURSOR] : 0;
                         boolean invertCursorTextColor = false;
                         if (lastRunInsideCursor && cursorShape == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK) {
                             invertCursorTextColor = true;
@@ -169,7 +200,7 @@ public final class TerminalRenderer {
 
             final int columnWidthSinceLastRun = columns - lastRunStartColumn;
             final int charsSinceLastRun = currentCharIndex - lastRunStartIndex;
-            int cursorColor = lastRunInsideCursor ? mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_CURSOR] : 0;
+            int cursorColor = lastRunInsideCursor ? palette[TextStyle.COLOR_INDEX_CURSOR] : 0;
             boolean invertCursorTextColor = false;
             if (lastRunInsideCursor && cursorShape == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK) {
                 invertCursorTextColor = true;
@@ -186,7 +217,7 @@ public final class TerminalRenderer {
         final int effect = TextStyle.decodeEffect(textStyle);
         int backColor = TextStyle.decodeBackColor(textStyle);
         final boolean bold = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
-        final boolean underline = (effect & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) != 0;
+        final boolean underline = (effect & (TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE)) != 0;
         final boolean italic = (effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
         final boolean strikeThrough = (effect & TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH) != 0;
         final boolean dim = (effect & TextStyle.CHARACTER_ATTRIBUTE_DIM) != 0;
@@ -212,9 +243,11 @@ public final class TerminalRenderer {
         float left = startColumn * mFontWidth;
         float right = left + runWidthColumns * mFontWidth;
 
+        final boolean useItalicTypeface = italic && mItalicTypeface != null;
+
         mes = mes / mFontWidth;
         boolean savedMatrix = false;
-        if (Math.abs(mes - runWidthColumns) > 0.01) {
+        if (!useItalicTypeface && Math.abs(mes - runWidthColumns) > 0.01) {
             canvas.save();
             canvas.scale(runWidthColumns / mes, 1.f);
             left *= mes / runWidthColumns;
@@ -249,21 +282,132 @@ public final class TerminalRenderer {
                 foreColor = 0xFF000000 + (red << 16) + (green << 8) + blue;
             }
 
-            mTextPaint.setFakeBoldText(bold);
-            mTextPaint.setUnderlineText(underline);
-            mTextPaint.setTextSkewX(italic ? -0.35f : 0.f);
-            mTextPaint.setStrikeThruText(strikeThrough);
-            mTextPaint.setColor(foreColor);
+            final Paint paint = useItalicTypeface ? mItalicPaint : mTextPaint;
+            paint.setFakeBoldText(bold);
+            paint.setUnderlineText(underline);
+            paint.setTextSkewX(useItalicTypeface ? 0.f : (italic ? -0.35f : 0.f));
+            paint.setStrikeThruText(strikeThrough);
+            paint.setColor(foreColor);
 
-            // The text alignment is the default Paint.Align.LEFT.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex, runWidthChars, left, y - mFontLineSpacingAndAscent, false, mTextPaint);
+            if (useItalicTypeface) {
+                drawItalicText(canvas, paint, text, startCharIndex, runWidthChars,
+                    startColumn, y - mFontLineSpacingAndAscent);
             } else {
-                canvas.drawText(text, startCharIndex, runWidthChars, left, y - mFontLineSpacingAndAscent, mTextPaint);
+                // The text alignment is the default Paint.Align.LEFT.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex, runWidthChars, left, y - mFontLineSpacingAndAscent, false, paint);
+                } else {
+                    canvas.drawText(text, startCharIndex, runWidthChars, left, y - mFontLineSpacingAndAscent, paint);
+                }
             }
         }
 
         if (savedMatrix) canvas.restore();
+    }
+
+    /** Draw a glyph run with an italic typeface at its natural size, one code point per cell. */
+    private void drawItalicText(Canvas canvas, Paint paint, char[] text, int startCharIndex, int runWidthChars,
+                                int startColumn, float baseline) {
+        int end = startCharIndex + runWidthChars;
+        int charIndex = startCharIndex;
+        int column = startColumn;
+        while (charIndex < end) {
+            int codePoint = Character.codePointAt(text, charIndex, end);
+            int charsForCodePoint = Character.charCount(codePoint);
+            int runEnd = charIndex + charsForCodePoint;
+            // Keep combining characters attached to their base code point.
+            while (runEnd < end) {
+                int next = Character.codePointAt(text, runEnd, end);
+                if (WcWidth.width(next) > 0) break;
+                runEnd += Character.charCount(next);
+            }
+            int width = WcWidth.width(codePoint);
+            if (width <= 0) width = 1;
+            float x = column * mFontWidth;
+            int runChars = runEnd - charIndex;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                canvas.drawTextRun(text, charIndex, runChars, charIndex, runChars, x, baseline, false, paint);
+            } else {
+                canvas.drawText(text, charIndex, runEnd, x, baseline, paint);
+            }
+            column += width;
+            charIndex = runEnd;
+        }
+    }
+
+    /**
+     * Draw the text of a single terminal cell in a solid color.
+     *
+     * This is used to keep the character under a block cursor readable while the cursor is drawn
+     * in a separate layer.
+     *
+     * @return The number of columns used by the drawn code point, at least 1.
+     */
+    public int drawCellText(Canvas canvas, TerminalEmulator emulator, int topRow, int row, int column, int color) {
+        TerminalBuffer screen = emulator.getScreen();
+        TerminalRow lineObject = screen.allocateFullLineIfNecessary(screen.externalToInternalRow(row));
+        char[] line = lineObject.mText;
+        int charsUsed = lineObject.getSpaceUsed();
+
+        int charIndex = 0;
+        int currentColumn = 0;
+        int width = 1;
+        while (currentColumn <= column && charIndex < charsUsed) {
+            char charAtIndex = line[charIndex];
+            boolean highSurrogate = Character.isHighSurrogate(charAtIndex);
+            int codePoint = highSurrogate && charIndex + 1 < charsUsed
+                ? Character.toCodePoint(charAtIndex, line[charIndex + 1]) : charAtIndex;
+            int codePointWidth = WcWidth.width(codePoint);
+            if (codePointWidth <= 0) codePointWidth = 1;
+
+            if (currentColumn == column) {
+                width = codePointWidth;
+                break;
+            }
+
+            currentColumn += codePointWidth;
+            charIndex += highSurrogate ? 2 : 1;
+        }
+
+        if (charIndex >= charsUsed) return 1;
+
+        int charsForCodePoint = Character.isHighSurrogate(line[charIndex]) ? 2 : 1;
+        int runEnd = charIndex + charsForCodePoint;
+        while (runEnd < charsUsed && WcWidth.width(line, runEnd) <= 0) {
+            runEnd += Character.isHighSurrogate(line[runEnd]) ? 2 : 1;
+        }
+        int runChars = runEnd - charIndex;
+
+        // Same baseline used by drawTextRun() in render(), which subtracts the line spacing
+        // and ascent from the row top. Using the row top here drew the character lower.
+        float baseline = (row - topRow + 1.f) * mFontLineSpacing;
+        long style = lineObject.getStyle(column);
+        int effect = TextStyle.decodeEffect(style);
+        boolean bold = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD
+            | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
+        boolean underline = (effect & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) != 0;
+        boolean italic = (effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
+        boolean strikeThrough = (effect & TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH) != 0;
+        boolean useItalicTypeface = italic && mItalicTypeface != null;
+
+        Paint paint = useItalicTypeface ? mItalicPaint : mTextPaint;
+        paint.setFakeBoldText(bold);
+        paint.setUnderlineText(underline);
+        paint.setTextSkewX(useItalicTypeface ? 0.f : (italic ? -0.35f : 0.f));
+        paint.setStrikeThruText(strikeThrough);
+        paint.setColor(color);
+
+        float x = column * mFontWidth;
+        if (useItalicTypeface) {
+            drawItalicText(canvas, paint, line, charIndex, runChars, column, baseline);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            canvas.drawTextRun(line, charIndex, runChars, charIndex, runChars,
+                x, baseline, false, paint);
+        } else {
+            canvas.drawText(line, charIndex, runEnd, x, baseline, paint);
+        }
+
+        return width;
     }
 
     public float getFontWidth() {
@@ -272,5 +416,9 @@ public final class TerminalRenderer {
 
     public int getFontLineSpacing() {
         return mFontLineSpacing;
+    }
+
+    public int getFontLineSpacingAndAscent() {
+        return mFontLineSpacingAndAscent;
     }
 }

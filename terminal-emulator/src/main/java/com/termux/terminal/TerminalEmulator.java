@@ -427,6 +427,9 @@ public final class TerminalEmulator {
      */
     private int mScrollCounter = 0;
 
+    /** Set when the whole display is erased, so the terminal view can snap the smooth cursor. */
+    public boolean mScreenCleared = false;
+
     /** The cached value for this emulator for `TerminalView.mTopRow` as sessions/emulators may be switched.*/
     private int mTopRow;
 
@@ -2201,9 +2204,11 @@ public final class TerminalEmulator {
                     case 2: // Erase all of the display - all lines are erased, changed to single-width, and the cursor does not
                         // move..
                         blockClear(0, 0, mColumns, mRows);
+                        mScreenCleared = true;
                         break;
                     case 3: // Delete all lines saved in the scrollback buffer (xterm etc)
                         mMainBuffer.clearTranscript();
+                        mScreenCleared = true;
                         break;
                     default:
                         unknownSequence(b);
