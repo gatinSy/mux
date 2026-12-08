@@ -347,7 +347,7 @@ public final class TermuxConstants {
      */
 
     /** Termux app name */
-    public static final String TERMUX_APP_NAME = "Termux"; // Default: "Termux"
+    public static final String TERMUX_APP_NAME = "Termux:Vitral"; // Default: "Termux"
     /** Termux package name */
     public static final String TERMUX_PACKAGE_NAME = "com.termux"; // Default: "com.termux"
     /** Termux GitHub repo name */
@@ -771,6 +771,26 @@ public final class TermuxConstants {
     public static final String TERMUX_FONT_FILE_PATH = TERMUX_DATA_HOME_DIR_PATH + "/font.ttf"; // Default: "/data/data/com.termux/files/home/.termux/font.ttf"
     /** Termux app and Termux:Styling font.ttf file */
     public static final File TERMUX_FONT_FILE = new File(TERMUX_FONT_FILE_PATH);
+
+    /** Termux app optional italic font.ttf file path */
+    public static final String TERMUX_FONT_ITALIC_FILE_PATH = TERMUX_DATA_HOME_DIR_PATH + "/font-italic.ttf"; // Default: "/data/data/com.termux/files/home/.termux/font-italic.ttf"
+    /** Termux app optional italic font.ttf file */
+    public static final File TERMUX_FONT_ITALIC_FILE = new File(TERMUX_FONT_ITALIC_FILE_PATH);
+
+    /** Termux app terminal background directory path */
+    public static final String TERMUX_BACKGROUND_DIR_PATH = TERMUX_DATA_HOME_DIR_PATH + "/background"; // Default: "/data/data/com.termux/files/home/.termux/background"
+    /** Termux app terminal background directory */
+    public static final File TERMUX_BACKGROUND_DIR = new File(TERMUX_BACKGROUND_DIR_PATH);
+    /** Termux app terminal background cache directory path */
+    public static final String TERMUX_BACKGROUND_CACHE_DIR_PATH = TERMUX_BACKGROUND_DIR_PATH + "/cache"; // Default: "/data/data/com.termux/files/home/.termux/background/cache"
+    /** Termux app terminal background cache directory */
+    public static final File TERMUX_BACKGROUND_CACHE_DIR = new File(TERMUX_BACKGROUND_CACHE_DIR_PATH);
+    /** Termux app terminal background base file name prefix */
+    public static final String TERMUX_BACKGROUND_FILE_NAME_PREFIX = "background";
+    /** Termux app terminal background portrait file name prefix */
+    public static final String TERMUX_BACKGROUND_PORTRAIT_FILE_NAME_PREFIX = "background_portrait";
+    /** Termux app terminal background landscape file name prefix */
+    public static final String TERMUX_BACKGROUND_LANDSCAPE_FILE_NAME_PREFIX = "background_landscape";
 
 
     /** Termux app and plugins crash log file path */

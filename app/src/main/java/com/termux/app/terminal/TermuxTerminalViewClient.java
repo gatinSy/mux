@@ -115,6 +115,8 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
         mTerminalCursorBlinkerStateAlreadySet = false;
 
+        mActivity.reloadWallpaper();
+
         if (mActivity.getTerminalView().mEmulator != null) {
             // Start terminal cursor blinking if enabled
             // If emulator is already set, then start blinker now, otherwise wait for onEmulatorSet()
@@ -149,6 +151,8 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
         // Start terminal cursor blinking if enabled
         setTerminalCursorBlinkerState(true);
+
+        mActivity.reloadWallpaper();
     }
 
     /**

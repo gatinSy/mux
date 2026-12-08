@@ -510,8 +510,25 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             }
             updateBackgroundColor();
 
+            TermuxAppTheme.bumpColorsRevision();
+            TermuxAppTheme.apply(mActivity);
+            mActivity.reloadWallpaper();
+            mActivity.applyCursorSettings();
+
             final Typeface newTypeface = (fontFile.exists() && fontFile.length() > 0) ? Typeface.createFromFile(fontFile) : Typeface.MONOSPACE;
-            mActivity.getTerminalView().setTypeface(newTypeface);
+
+            Typeface newItalicTypeface = null;
+            File italicFontFile = TermuxConstants.TERMUX_FONT_ITALIC_FILE;
+            if (italicFontFile.exists() && italicFontFile.length() > 0) {
+                try {
+                    newItalicTypeface = Typeface.createFromFile(italicFontFile);
+                } catch (Exception e) {
+                    // Keep the simulated italic of the normal typeface if the optional file is invalid.
+                    Logger.logStackTraceWithMessage(LOG_TAG, "Error loading " + italicFontFile.getAbsolutePath(), e);
+                }
+            }
+
+            mActivity.getTerminalView().setTypeface(newTypeface, newItalicTypeface);
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "Error in checkForFontAndColors()", e);
         }

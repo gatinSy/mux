@@ -30,6 +30,16 @@ public final class TerminalColors {
     }
 
     /**
+     * Parse a color string in the format supported by the colors.properties file.
+     *
+     * @param c The color string.
+     * @return The parsed color, or {@code 0} if the string is invalid.
+     */
+    public static int parseColor(String c) {
+        return parse(c);
+    }
+
+    /**
      * Parse color according to http://manpages.ubuntu.com/manpages/intrepid/man3/XQueryColor.3.html
      * <p/>
      * Highest bit is set if successful, so return value is 0xFF${R}${G}${B}. Return 0 if failed.

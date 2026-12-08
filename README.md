@@ -1,19 +1,20 @@
-# Termux application
+# Termux:Vitral application
 
-[![Build status](https://github.com/termux/termux-app/workflows/Build/badge.svg)](https://github.com/termux/termux-app/actions)
-[![Testing status](https://github.com/termux/termux-app/workflows/Unit%20tests/badge.svg)](https://github.com/termux/termux-app/actions)
+[![Build status](https://github.com/gatinSy/termux-vitral/workflows/Build/badge.svg)](https://github.com/gatinSy/termux-vitral/actions)
+[![Testing status](https://github.com/gatinSy/termux-vitral/workflows/Unit%20tests/badge.svg)](https://github.com/gatinSy/termux-vitral/actions)
 [![Join the chat at https://gitter.im/termux/termux](https://badges.gitter.im/termux/termux.svg)](https://gitter.im/termux/termux)
 [![Join the Termux discord server](https://img.shields.io/discord/641256914684084234.svg?label=&logo=discord&logoColor=ffffff&color=5865F2)](https://discord.gg/HXpF69X)
-[![Termux library releases at Jitpack](https://jitpack.io/v/termux/termux-app.svg)](https://jitpack.io/#termux/termux-app)
 
 
-[Termux](https://termux.dev) is an Android terminal application and Linux environment.
+[Termux:Vitral](https://github.com/gatinSy/termux-vitral) is an unofficial fork of [Termux](https://termux.dev), the Android terminal application and Linux environment. It keeps the original terminal, packages and commands, and adds wallpaper, live blur, theme colors and cursor customization.
 
-Note that this repository is for the app itself (the user interface and the terminal emulation). For the packages installable inside the app, see [termux/termux-packages](https://github.com/termux/termux-packages).
+**This project is fully vibecoded.** Fork-specific code and documentation were written with AI coding agents. The maintainer reviewed and tested the result, but expect rough edges.
+
+This repository is for the app itself (the user interface and the terminal emulation). For the packages installable inside the app, see [termux/termux-packages](https://github.com/termux/termux-packages).
 
 Quick how-to about Termux package management is available at [Package Management](https://github.com/termux/termux-packages/wiki/Package-Management). It also has info on how to fix **`repository is under maintenance or down`** errors when running `apt` or `pkg` commands.
 
-**We are looking for Termux Android application maintainers.**
+**Termux:Vitral is not an official Termux release.** The Termux project does not support it. Report fork-specific issues in this repository, not upstream.
 
 ***
 
@@ -22,14 +23,31 @@ Quick how-to about Termux package management is available at [Package Management
 ***
 
 ## Contents
+- [Features](#features)
 - [Termux App and Plugins](#termux-app-and-plugins)
 - [Installation](#installation)
+- [Appearance Settings](#appearance-settings)
 - [Uninstallation](#uninstallation)
 - [Important Links](#important-links)
 - [Debugging](#debugging)
 - [For Maintainers and Contributors](#for-maintainers-and-contributors)
 - [Forking](#forking)
 - [Sponsors and Funders](#sponsors-and-funders)
+##
+
+
+
+## Features
+
+- **Wallpaper behind the terminal** - pick an image from the long-press menu and show it behind the terminal text.
+- **Blur and tint** - blur the wallpaper and tint it with the terminal background color to keep text readable.
+- **Live blur** - blur the terminal content behind the extra keys bar and the sessions drawer.
+- **Theme from `colors.properties`** - app surfaces, toolbars, dialogs and text colors follow the active terminal color scheme.
+- **Smooth cursor** - animated cursor movement with optional glow, pulse, opacity and blink rate controls.
+- **Drawer on Back** - the Back button opens the sessions drawer.
+- **Termux compatibility** - the same terminal emulator, `termux-shared` APIs, plugin support and package ecosystem.
+
+This fork is based on Termux app `0.118.0` (upstream commit `8629e632`). Internal class names, package IDs and configuration keys keep the `Termux` prefix for compatibility.
 ##
 
 
@@ -50,13 +68,11 @@ The core [Termux](https://github.com/termux/termux-app) app comes with the follo
 
 ## Installation
 
-Latest version is `v0.118.3`.
+Latest release is [`v0.118.0-vitral.1`](https://github.com/gatinSy/termux-vitral/releases/tag/v0.118.0-vitral.1).
 
-**NOTICE: It is highly recommended that you update to `v0.118.0` or higher ASAP for various bug fixes, including a critical world-readable vulnerability reported [here](https://termux.github.io/general/2022/02/15/termux-apps-vulnerability-disclosures.html). See [below](#google-play-store-experimental-branch) for information regarding Termux on Google Play.**
+The fork ships only through [GitHub Releases](https://github.com/gatinSy/termux-vitral/releases). You will not find it on F-Droid or Google Play.
 
-Termux can be obtained through various sources listed below for **only** Android `>= 7` with full support for apps and packages.
-
-Support for both app and packages was dropped for Android `5` and `6` on [2020-01-01](https://www.reddit.com/r/termux/comments/dnzdbs/end_of_android56_support_on_20200101/) at `v0.83`, however it was re-added just for the app *without any support for package updates* on [2022-05-24](https://github.com/termux/termux-app/pull/2740) via the [GitHub](#github) sources. Check [here](https://github.com/termux/termux-app/wiki/Termux-on-android-5-or-6) for the details.
+The APKs are built for Android `>= 7` with full support for apps and packages. Support for both app and packages was dropped for Android `5` and `6` on [2020-01-01](https://www.reddit.com/r/termux/comments/dnzdbs/end_of_android56_support_on_20200101/) at `v0.83`, however it was re-added just for the app *without any support for package updates* on [2022-05-24](https://github.com/termux/termux-app/pull/2740) via the [GitHub](#github) sources. Check [here](https://github.com/termux/termux-app/wiki/Termux-on-android-5-or-6) for the details.
 
 The APK files of different sources are signed with different signature keys. The `Termux` app and all its plugins use the same [`sharedUserId`](https://developer.android.com/guide/topics/manifest/manifest-element) `com.termux` and so all their APKs installed on a device must have been signed with the same signature key to work together and so they must all be installed from the same source. Do not attempt to mix them together, i.e do not try to install an app or plugin from `F-Droid` and another one from a different source like `GitHub`. Android Package Manager will also normally not allow installation of APKs with different signatures and you will get errors on installation like `App not installed`, `Failed to install due to an unknown error`, `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, `INSTALL_FAILED_SHARED_USER_INCOMPATIBLE`, `signatures do not match previously installed version`, etc. This restriction can be bypassed with root or with custom roms.
 
@@ -64,31 +80,22 @@ If you wish to install from a different source, then you must **uninstall any an
 
 In the following paragraphs, *"bootstrap"* refers to the minimal packages that are shipped with the `termux-app` itself to start a working shell environment. Its zips are built and released [here](https://github.com/termux/termux-packages/releases).
 
-### F-Droid
-
-Termux application can be obtained from `F-Droid` from [here](https://f-droid.org/en/packages/com.termux/).
-
-You **do not** need to download the `F-Droid` app (via the `Download F-Droid` link) to install Termux. You can download the Termux APK directly from the site by clicking the `Download APK` link at the bottom of each version section.
-
-It usually takes a few days (or even a week or more) for updates to be available on `F-Droid` once an update has been released on `GitHub`. The `F-Droid` releases are built and published by `F-Droid` once they [detect](https://gitlab.com/fdroid/fdroiddata/-/blob/master/metadata/com.termux.yml) a new `GitHub` release. The Termux maintainers **do not** have any control over the building and publishing of the Termux apps on `F-Droid`. Moreover, the Termux maintainers also do not have access to the APK signing keys of `F-Droid` releases, so we cannot release an APK ourselves on `GitHub` that would be compatible with `F-Droid` releases.
-
-The `F-Droid` app often may not notify you of updates and you will manually have to do a pull down swipe action in the `Updates` tab of the app for it to check updates. Make sure battery optimizations are disabled for the app, check https://dontkillmyapp.com/ for details on how to do that.
-
-Only a universal APK is released, which will work on all supported architectures. The APK and bootstrap installation size will be `~180MB`. `F-Droid` does [not support](https://github.com/termux/termux-app/pull/1904) architecture specific APKs.
-
 ### GitHub
 
-Termux application can be obtained on `GitHub` either from [`GitHub Releases`](https://github.com/termux/termux-app/releases) for version `>= 0.118.0` or from [`GitHub Build Action`](https://github.com/termux/termux-app/actions/workflows/debug_build.yml?query=branch%3Amaster+event%3Apush) workflows. **For android `>= 7`, only install `apt-android-7` variants. For android `5` and `6`, only install `apt-android-5` variants.**
+Termux:Vitral APKs are available from [`GitHub Releases`](https://github.com/gatinSy/termux-vitral/releases). The current release provides `apt-android-7` variants for Android `>= 7`. Build the `apt-android-5` variant from source for Android `5` and `6`.
 
-The APKs for `GitHub Releases` will be listed under `Assets` drop-down of a release. These are automatically attached when a new version is released.
+The APKs are listed under the `Assets` drop-down of a release. Choose the file for your device:
 
-The APKs for `GitHub Build` action workflows will be listed under `Artifacts` section of a workflow run. These are created for each commit/push done to the repository and can be used by users who don't want to wait for releases and want to try out the latest features immediately or want to test their pull requests. Note that for action workflows, you need to be [**logged into a `GitHub` account**](https://github.com/login) for the `Artifacts` links to be enabled/clickable. If you are using the [`GitHub` app](https://github.com/mobile), then make sure to open workflow link in a browser like Chrome or Firefox that has your GitHub account logged in since the in-app browser may not be logged in.
-
-The APKs for both of these are [`debuggable`](https://developer.android.com/studio/debug) and are compatible with each other but they are not compatible with other sources.
+| Device | APK |
+| --- | --- |
+| Most modern phones and tablets (64-bit ARM) | `arm64-v8a` |
+| Older 32-bit ARM devices | `armeabi-v7a` |
+| Emulators, Chromebooks, Intel devices | `x86_64` or `x86` |
+| Not sure | `universal` |
 
 Both universal and architecture specific APKs are released. The APK and bootstrap installation size will be `~180MB` if using universal and `~120MB` if using architecture specific. Check [here](https://github.com/termux/termux-app/issues/2153) for details.
 
-**Security warning**: APK files on GitHub are signed with a test key that has been [shared with community](https://github.com/termux/termux-app/blob/master/app/testkey_untrusted.jks). This IS NOT an official developer key and everyone can use it to generate releases for own testing. Be very careful when using Termux GitHub builds obtained elsewhere except https://github.com/termux/termux-app. Everyone is able to use it to forge a malicious Termux update installable over the GitHub build. Think twice about installing Termux builds distributed via Telegram or other social media. If your device get caught by malware, we will not be able to help you.
+**Security warning**: APK files in this repository are signed with a test key that has been [shared with community](https://github.com/termux/termux-app/blob/master/app/testkey_untrusted.jks). This IS NOT an official developer key and everyone can use it to generate releases for own testing. Be very careful when using Termux builds obtained elsewhere except https://github.com/gatinSy/termux-vitral. Everyone is able to use it to forge a malicious Termux update installable over the GitHub build. Think twice about installing Termux builds distributed via Telegram or other social media. If your device get caught by malware, we will not be able to help you.
 
 The [test key](https://github.com/termux/termux-app/blob/master/app/testkey_untrusted.jks) shall not be used to impersonate @termux and can't be used for this anyway. This key is not trusted by us and it is quite easy to detect its use in user generated content.
 
@@ -115,13 +122,19 @@ Version: 3
 
 </details>
 
-### Google Play Store **(Experimental branch)**
+##
 
-There is currently a build of Termux available on Google Play for Android 11+ devices, with extensive adjustments in order to pass policy requirements there. This is under development and has missing functionality and bugs (see [here](https://github.com/termux-play-store/) for status updates) compared to the stable F-Droid build, which is why most users who can should still use F-Droid or GitHub build as mentioned above.
 
-Currently, Google Play will try to update installations away from F-Droid ones. Updating will still fail as [sharedUserId](https://developer.android.com/guide/topics/manifest/manifest-element#uid) has been removed. A planned 0.118.1 F-Droid release will fix this by setting a higher version code than used for the PlayStore app. Meanwhile, to prevent Google Play from attempting to download and then fail to install the Google Play releases over existing installations, you can open the Termux apps pages on Google Play and then click on the 3 dots options button in the top right and then disable the Enable auto update toggle. However, the Termux apps updates will still show in the PlayStore app updates list.
 
-If you want to help out with testing the Google Play build (or cannot install Termux from other sources), be aware that it's built from a separate repository (https://github.com/termux-play-store/) - be sure to report issues [there](https://github.com/termux-play-store/termux-issues/issues/new/choose), as any issues encountered might very well be specific to that repository.
+## Appearance Settings
+
+- **Wallpaper:** long-press the terminal, open **Appearance**, then **Set wallpaper**. Use **Remove wallpaper** to clear it.
+- **Blur, tint and cursor:** open **Settings -> Termux:Vitral -> Terminal View**.
+
+The app reads theme colors from `~/.termux/colors.properties`. If the file is missing or has no recognized keys, the original Termux theme is kept.
+##
+
+
 
 ## Uninstallation
 
@@ -270,6 +283,8 @@ Commit messages **must** use the [Conventional Commits](https://www.conventional
 
 
 ## Sponsors and Funders
+
+These sponsors support the upstream Termux project.
 
 [<img alt="GitHub Accelerator" width="25%" src="site/assets/sponsors/github.png" />](https://github.com)  
 *[GitHub Accelerator](https://github.com/accelerator) ([1](https://github.blog/2023-04-12-github-accelerator-our-first-cohort-and-whats-next))*

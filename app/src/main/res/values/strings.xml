@@ -2,7 +2,7 @@
 
 <!DOCTYPE resources [
     <!ENTITY TERMUX_PACKAGE_NAME "com.termux">
-    <!ENTITY TERMUX_APP_NAME "Termux">
+    <!ENTITY TERMUX_APP_NAME "Termux:Vitral">
     <!ENTITY TERMUX_API_APP_NAME "Termux:API">
     <!ENTITY TERMUX_BOOT_APP_NAME "Termux:Boot">
     <!ENTITY TERMUX_FLOAT_APP_NAME "Termux:Float">
@@ -82,7 +82,15 @@
     <string name="action_kill_process">Kill process (%d)</string>
     <string name="title_confirm_kill_process">Really kill this session?</string>
 
-    <string name="action_style_terminal">Style</string>
+    <string name="action_style_terminal">Fonts and color schemes</string>
+    <string name="action_appearance">Appearance</string>
+    <string name="action_set_wallpaper">Set wallpaper</string>
+    <string name="action_remove_wallpaper">Remove wallpaper</string>
+    <string name="msg_wallpaper_set">Wallpaper set</string>
+    <string name="msg_wallpaper_removed">Wallpaper removed</string>
+    <string name="msg_wallpaper_set_failed">Could not set wallpaper</string>
+    <string name="msg_wallpaper_remove_failed">Could not remove wallpaper</string>
+    <string name="msg_wallpaper_picker_not_found">No file manager app found</string>
     <string name="action_toggle_keep_screen_on">Keep screen on</string>
     <string name="action_open_help">Help</string>
     <string name="action_open_settings">Settings</string>
@@ -191,10 +199,7 @@
 
         <!-- Terminal View Preferences -->
         <string name="termux_terminal_view_preferences_title">Terminal View</string>
-        <string name="termux_terminal_view_preferences_summary">Preferences for terminal view</string>
-
-            <!-- View Category -->
-            <string name="termux_terminal_view_view_header">View</string>
+        <string name="termux_terminal_view_preferences_summary">Terminal wallpaper, blur, cursor and margin</string>
 
                 <!-- Terminal View Margin Adjustment -->
                 <string name="termux_terminal_view_terminal_margin_adjustment_title">Terminal Margin Adjustment</string>
@@ -204,6 +209,65 @@
                     If it causes screen flickering on your devices, then disable it. (Default)</string>
 
 
+
+    <!-- Appearance Preferences -->
+        <!-- Wallpaper Category -->
+        <string name="termux_appearance_wallpaper_category">Wallpaper</string>
+
+        <!-- Wallpaper Enabled -->
+        <string name="termux_appearance_wallpaper_enabled_title">Show wallpaper</string>
+        <string name="termux_appearance_wallpaper_enabled_off">The wallpaper is hidden. (Default)</string>
+        <string name="termux_appearance_wallpaper_enabled_on">The wallpaper is shown behind the terminal text.</string>
+
+        <!-- Blur Enabled -->
+        <string name="termux_appearance_blur_enabled_title">Blur</string>
+        <string name="termux_appearance_blur_enabled_off">The wallpaper is shown without blur.</string>
+        <string name="termux_appearance_blur_enabled_on">The wallpaper is blurred to improve text readability.</string>
+
+        <!-- Blur Radius -->
+        <string name="termux_appearance_blur_radius_title">Blur radius</string>
+
+        <!-- Tint Intensity -->
+        <string name="termux_appearance_tint_intensity_title">Tint intensity</string>
+
+        <!-- Cursor Category -->
+        <string name="termux_appearance_cursor_category">Cursor</string>
+
+        <!-- Smooth Cursor -->
+        <string name="termux_appearance_cursor_smooth_title">Smooth cursor</string>
+        <string name="termux_appearance_cursor_smooth_off">The original terminal cursor is used. (Default)</string>
+        <string name="termux_appearance_cursor_smooth_on">The cursor animates between positions with a soft trail.</string>
+
+        <!-- Cursor Opacity -->
+        <string name="termux_appearance_cursor_opacity_title">Cursor opacity</string>
+
+        <!-- Cursor Blink Rate -->
+        <string name="termux_appearance_cursor_blink_rate_title">Blink rate (ms)</string>
+        <string name="termux_appearance_cursor_blink_rate_reset_title">Restore default rate</string>
+        <string name="termux_appearance_cursor_blink_rate_reset_summary">Uses the terminal-cursor-blink-rate value from termux.properties.</string>
+
+        <!-- Cursor Glow -->
+        <string name="termux_appearance_cursor_glow_title">Cursor glow</string>
+        <string name="termux_appearance_cursor_glow_off">The cursor is drawn without glow.</string>
+        <string name="termux_appearance_cursor_glow_on">The cursor is drawn with a radial white glow.</string>
+        <string name="termux_appearance_cursor_glow_intensity_title">Glow intensity</string>
+        <string name="termux_appearance_cursor_glow_radius_title">Glow radius (dp)</string>
+        <string name="termux_appearance_cursor_glow_pulse_title">Pulse glow</string>
+        <string name="termux_appearance_cursor_glow_pulse_off">The glow stays fixed.</string>
+        <string name="termux_appearance_cursor_glow_pulse_on">The glow intensity and radius oscillate softly.</string>
+
+        <!-- Others Category -->
+        <string name="termux_appearance_others_category">Misc</string>
+
+        <!-- Extra Keys Blur -->
+        <string name="termux_appearance_extra_keys_blur_title">Blur extra keys</string>
+        <string name="termux_appearance_extra_keys_blur_off">The extra keys use the terminal background color.</string>
+        <string name="termux_appearance_extra_keys_blur_on">The extra keys use the blurred terminal content.</string>
+
+        <!-- Sessions Drawer Blur -->
+        <string name="termux_appearance_sessions_blur_title">Blur sessions menu</string>
+        <string name="termux_appearance_sessions_blur_off">The sessions menu uses the terminal background color.</string>
+        <string name="termux_appearance_sessions_blur_on">The sessions menu uses the blurred terminal content.</string>
 
     <!-- Termux:API App Preferences -->
     <string name="termux_api_preferences_title">&TERMUX_API_APP_NAME;</string>

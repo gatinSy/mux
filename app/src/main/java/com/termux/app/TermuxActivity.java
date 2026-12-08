@@ -9,18 +9,27 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.ServiceConnection;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Point;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.content.res.Configuration;
 import android.view.ContextMenu;
 import android.view.ContextMenu.ContextMenuInfo;
 import android.view.Gravity;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.SubMenu;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ListView;
 import android.widget.RelativeLayout;
@@ -29,7 +38,12 @@ import android.widget.Toast;
 import com.termux.R;
 import com.termux.app.api.file.FileReceiverActivity;
 import com.termux.app.terminal.TermuxActivityRootView;
+import com.termux.app.terminal.TermuxAppTheme;
+import com.termux.app.terminal.TermuxLiveBlurController;
 import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
+import com.termux.app.terminal.TermuxWallpaperDrawable;
+import com.termux.app.terminal.TermuxWallpaperUtils;
+import com.termux.app.terminal.TermuxWallpaperView;
 import com.termux.app.terminal.io.TermuxTerminalExtraKeys;
 import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.activity.ActivityUtils;
@@ -43,6 +57,7 @@ import com.termux.app.activities.HelpActivity;
 import com.termux.app.activities.SettingsActivity;
 import com.termux.shared.termux.crash.TermuxCrashUtils;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
+import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_APP;
 import com.termux.app.terminal.TermuxSessionsListViewController;
 import com.termux.app.terminal.io.TerminalToolbarViewPager;
 import com.termux.app.terminal.TermuxTerminalViewClient;
@@ -65,6 +80,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.viewpager.widget.ViewPager;
 
+import java.io.File;
 import java.util.Arrays;
 
 /**
@@ -129,6 +145,50 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     ExtraKeysView mExtraKeysView;
 
     /**
+     * The full window view that draws the terminal wallpaper behind every other view.
+     */
+    TermuxWallpaperView mWallpaperView;
+
+    /** Captures the wallpaper and terminal behind the extra keys and sessions drawer. */
+    TermuxLiveBlurController mLiveBlurController;
+
+    /** Panel blur radius, kept small so the live blur stays cheap and the text remains legible. */
+    private static final int BLUR_PANEL_RADIUS_DP = 10;
+    /** Panel tint alpha, about 40 percent of the terminal surface color. */
+    private static final int BLUR_PANEL_TINT_ALPHA = 0x66;
+    /** Panel border alpha, kept subtle. */
+    private static final int BLUR_PANEL_BORDER_ALPHA = 0x22;
+
+    /** Applies appearance preference changes made by the settings screen while this activity is alive. */
+    private final SharedPreferences.OnSharedPreferenceChangeListener mPreferencesListener = (preferences, key) -> {
+        if (key == null || mPreferences == null || isFinishing() || isDestroyed()) return;
+
+        switch (key) {
+            case TERMUX_APP.KEY_WALLPAPER_ENABLED:
+            case TERMUX_APP.KEY_WALLPAPER_BLUR_ENABLED:
+            case TERMUX_APP.KEY_WALLPAPER_BLUR_RADIUS:
+            case TERMUX_APP.KEY_WALLPAPER_TINT_INTENSITY:
+                reloadWallpaper();
+                break;
+            case TERMUX_APP.KEY_WALLPAPER_BLUR_EXTRA_KEYS:
+            case TERMUX_APP.KEY_WALLPAPER_BLUR_SESSIONS_DRAWER:
+                updateBlurBackgrounds();
+                break;
+            case TERMUX_APP.KEY_CURSOR_SMOOTH_ENABLED:
+            case TERMUX_APP.KEY_CURSOR_OPACITY:
+            case TERMUX_APP.KEY_CURSOR_BLINK_RATE:
+            case TERMUX_APP.KEY_CURSOR_GLOW_ENABLED:
+            case TERMUX_APP.KEY_CURSOR_GLOW_INTENSITY:
+            case TERMUX_APP.KEY_CURSOR_GLOW_RADIUS:
+            case TERMUX_APP.KEY_CURSOR_GLOW_PULSE:
+                applyCursorSettings();
+                break;
+            default:
+                break;
+        }
+    };
+
+    /**
      * The client for the {@link #mExtraKeysView}.
      */
     TermuxTerminalExtraKeys mTermuxTerminalExtraKeys;
@@ -175,6 +235,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     private float mTerminalToolbarDefaultHeight;
 
+    /** Pager height before the blur strip compensation is applied. */
+    private int mTerminalToolbarBaseHeight;
+
 
     private static final int CONTEXT_MENU_SELECT_URL_ID = 0;
     private static final int CONTEXT_MENU_SHARE_TRANSCRIPT_ID = 1;
@@ -188,6 +251,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private static final int CONTEXT_MENU_HELP_ID = 7;
     private static final int CONTEXT_MENU_SETTINGS_ID = 8;
     private static final int CONTEXT_MENU_REPORT_ID = 9;
+    private static final int CONTEXT_MENU_APPEARANCE_ID = 12;
+    private static final int CONTEXT_MENU_SET_WALLPAPER_ID = 13;
+    private static final int CONTEXT_MENU_REMOVE_WALLPAPER_ID = 14;
+
+    private static final int REQUEST_PICK_WALLPAPER = 3000;
 
     private static final String ARG_TERMINAL_TOOLBAR_TEXT_INPUT = "terminal_toolbar_text_input";
     private static final String ARG_ACTIVITY_RECREATED = "activity_recreated";
@@ -214,6 +282,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         super.onCreate(savedInstanceState);
 
         setContentView(R.layout.activity_termux);
+
+        setupWallpaperView();
 
         // Load termux shared preferences
         // This will also fail if TermuxConstants.TERMUX_PACKAGE_NAME does not equal applicationId
@@ -243,6 +313,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         setTermuxTerminalViewAndClients();
 
+        setupLiveBlur();
+
         setTerminalToolbarView(savedInstanceState);
 
         setSettingsButtonView();
@@ -250,6 +322,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         setNewSessionButtonView();
 
         setToggleKeyboardView();
+
+        TermuxAppTheme.apply(this);
+        applyCursorSettings();
+        reloadWallpaper();
 
         registerForContextMenu(mTerminalView);
 
@@ -315,6 +391,19 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mTermuxTerminalViewClient != null)
             mTermuxTerminalViewClient.onResume();
 
+        if (mTerminalView != null)
+            mTerminalView.setAnimationsPaused(false);
+
+        if (mPreferences != null) {
+            SharedPreferences sharedPreferences = mPreferences.getSharedPreferences();
+            if (sharedPreferences != null)
+                sharedPreferences.registerOnSharedPreferenceChangeListener(mPreferencesListener);
+        }
+
+        // Re-read the appearance preferences when returning from the settings screen.
+        applyCursorSettings();
+        reloadWallpaper();
+
         // Check if a crash happened on last run of the app or if a plugin crashed and show a
         // notification with the crash details if it did
         TermuxCrashUtils.notifyAppCrashFromCrashLogFile(this, LOG_TAG);
@@ -331,6 +420,15 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mIsInvalidState) return;
 
         mIsVisible = false;
+
+        if (mTerminalView != null)
+            mTerminalView.setAnimationsPaused(true);
+
+        if (mPreferences != null) {
+            SharedPreferences sharedPreferences = mPreferences.getSharedPreferences();
+            if (sharedPreferences != null)
+                sharedPreferences.unregisterOnSharedPreferenceChangeListener(mPreferencesListener);
+        }
 
         if (mTermuxTerminalSessionActivityClient != null)
             mTermuxTerminalSessionActivityClient.onStop();
@@ -350,7 +448,19 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         Logger.logDebug(LOG_TAG, "onDestroy");
 
-        if (mIsInvalidState) return;
+        // Release even after an invalid-state return in onCreate, so pending wallpaper work and
+        // blur callbacks do not outlive the activity.
+        if (mTerminalView != null) mTerminalView.setOnInvalidateListener(null);
+
+        if (mLiveBlurController != null) {
+            mLiveBlurController.release();
+            mLiveBlurController = null;
+        }
+
+        if (mWallpaperView != null) {
+            resetWindowBackground();
+            mWallpaperView.release();
+        }
 
         if (mTermuxService != null) {
             // Do not leave service and session clients with references to activity.
@@ -449,8 +559,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             mTermuxTerminalViewClient.onReloadProperties();
     }
 
-
-
     private void setActivityTheme() {
         // Update NightMode.APP_NIGHT_MODE
         TermuxThemeUtils.setAppNightMode(mProperties.getNightMode());
@@ -535,6 +643,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         layoutParams.height = Math.round(mTerminalToolbarDefaultHeight *
             (mTermuxTerminalExtraKeys.getExtraKeysInfo() == null ? 0 : mTermuxTerminalExtraKeys.getExtraKeysInfo().getMatrix().length) *
             mProperties.getTerminalToolbarHeightScaleFactor());
+        mTerminalToolbarBaseHeight = layoutParams.height;
         terminalToolbarViewPager.setLayoutParams(layoutParams);
     }
 
@@ -545,6 +654,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         final boolean showNow = mPreferences.toogleShowTerminalToolbar();
         Logger.showToast(this, (showNow ? getString(R.string.msg_enabling_terminal_toolbar) : getString(R.string.msg_disabling_terminal_toolbar)), true);
         terminalToolbarViewPager.setVisibility(showNow ? View.VISIBLE : View.GONE);
+        mTerminalView.post(this::updateTerminalContentPadding);
         if (showNow && isTerminalToolbarTextInputViewSelected()) {
             // Focus the text input view if just revealed.
             findViewById(R.id.terminal_toolbar_text_input).requestFocus();
@@ -604,7 +714,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (getDrawer().isDrawerOpen(Gravity.LEFT)) {
             getDrawer().closeDrawers();
         } else {
-            finishActivityIfNotFinishing();
+            getDrawer().openDrawer(Gravity.LEFT);
         }
     }
 
@@ -643,7 +753,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             menu.add(Menu.NONE, CONTEXT_MENU_AUTOFILL_PASSWORD, Menu.NONE, R.string.action_autofill_password);
         menu.add(Menu.NONE, CONTEXT_MENU_RESET_TERMINAL_ID, Menu.NONE, R.string.action_reset_terminal);
         menu.add(Menu.NONE, CONTEXT_MENU_KILL_PROCESS_ID, Menu.NONE, getResources().getString(R.string.action_kill_process, getCurrentSession().getPid())).setEnabled(currentSession.isRunning());
-        menu.add(Menu.NONE, CONTEXT_MENU_STYLING_ID, Menu.NONE, R.string.action_style_terminal);
+        SubMenu appearanceMenu = menu.addSubMenu(Menu.NONE, CONTEXT_MENU_APPEARANCE_ID, Menu.NONE, R.string.action_appearance);
+        appearanceMenu.add(Menu.NONE, CONTEXT_MENU_SET_WALLPAPER_ID, Menu.NONE, R.string.action_set_wallpaper);
+        appearanceMenu.add(Menu.NONE, CONTEXT_MENU_REMOVE_WALLPAPER_ID, Menu.NONE, R.string.action_remove_wallpaper)
+            .setEnabled(TermuxWallpaperUtils.hasWallpaper());
+        if (isStylingAppInstalled())
+            appearanceMenu.add(Menu.NONE, CONTEXT_MENU_STYLING_ID, Menu.NONE, R.string.action_style_terminal);
         menu.add(Menu.NONE, CONTEXT_MENU_TOGGLE_KEEP_SCREEN_ON, Menu.NONE, R.string.action_toggle_keep_screen_on).setCheckable(true).setChecked(mPreferences.shouldKeepScreenOn());
         menu.add(Menu.NONE, CONTEXT_MENU_HELP_ID, Menu.NONE, R.string.action_open_help);
         menu.add(Menu.NONE, CONTEXT_MENU_SETTINGS_ID, Menu.NONE, R.string.action_open_settings);
@@ -686,6 +801,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             case CONTEXT_MENU_STYLING_ID:
                 showStylingDialog();
                 return true;
+            case CONTEXT_MENU_SET_WALLPAPER_ID:
+                pickWallpaper();
+                return true;
+            case CONTEXT_MENU_REMOVE_WALLPAPER_ID:
+                removeWallpaper();
+                return true;
             case CONTEXT_MENU_TOGGLE_KEEP_SCREEN_ON:
                 toggleKeepScreenOn();
                 return true;
@@ -721,7 +842,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             session.finishIfRunning();
         });
         b.setNegativeButton(android.R.string.no, null);
-        b.show();
+        AlertDialog dialog = b.show();
+        TermuxAppTheme.applyToDialog(dialog);
     }
 
     private void onResetTerminalSession(TerminalSession session) {
@@ -734,6 +856,15 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
     }
 
+    private boolean isStylingAppInstalled() {
+        try {
+            getPackageManager().getPackageInfo(TermuxConstants.TERMUX_STYLING_PACKAGE_NAME, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
     private void showStylingDialog() {
         Intent stylingIntent = new Intent();
         stylingIntent.setClassName(TermuxConstants.TERMUX_STYLING_PACKAGE_NAME, TermuxConstants.TERMUX_STYLING_APP.TERMUX_STYLING_ACTIVITY_NAME);
@@ -742,12 +873,318 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         } catch (ActivityNotFoundException | IllegalArgumentException e) {
             // The startActivity() call is not documented to throw IllegalArgumentException.
             // However, crash reporting shows that it sometimes does, so catch it here.
-            new AlertDialog.Builder(this).setMessage(getString(R.string.error_styling_not_installed))
+            AlertDialog dialog = new AlertDialog.Builder(this).setMessage(getString(R.string.error_styling_not_installed))
                 .setPositiveButton(R.string.action_styling_install,
-                    (dialog, which) -> ActivityUtils.startActivity(this, new Intent(Intent.ACTION_VIEW, Uri.parse(TermuxConstants.TERMUX_STYLING_FDROID_PACKAGE_URL))))
+                    (d, which) -> ActivityUtils.startActivity(this, new Intent(Intent.ACTION_VIEW, Uri.parse(TermuxConstants.TERMUX_STYLING_FDROID_PACKAGE_URL))))
                 .setNegativeButton(android.R.string.cancel, null).show();
+            TermuxAppTheme.applyToDialog(dialog);
         }
     }
+
+    private void pickWallpaper() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+
+        try {
+            startActivityForResult(intent, REQUEST_PICK_WALLPAPER);
+        } catch (ActivityNotFoundException e) {
+            showToast(getString(R.string.msg_wallpaper_picker_not_found), true);
+        }
+    }
+
+    private void setWallpaperFromUri(Uri uri) {
+        new Thread() {
+            @Override
+            public void run() {
+                boolean success = TermuxWallpaperUtils.setWallpaperFromUri(TermuxActivity.this, uri);
+                if (success) mPreferences.setWallpaperEnabled(true);
+
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+
+                    if (success) {
+                        reloadWallpaper();
+                        showToast(getString(R.string.msg_wallpaper_set), true);
+                    } else {
+                        showToast(getString(R.string.msg_wallpaper_set_failed), true);
+                    }
+                });
+            }
+        }.start();
+    }
+
+    private void removeWallpaper() {
+        new Thread() {
+            @Override
+            public void run() {
+                boolean success = TermuxWallpaperUtils.removeWallpaper();
+                if (success) mPreferences.setWallpaperEnabled(false);
+
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+
+                    if (success) {
+                        reloadWallpaper();
+                        showToast(getString(R.string.msg_wallpaper_removed), true);
+                    } else {
+                        showToast(getString(R.string.msg_wallpaper_remove_failed), true);
+                    }
+                });
+            }
+        }.start();
+    }
+
+    /** Regenerate the wallpaper for the current orientation and appearance settings. */
+    public void reloadWallpaper() {
+        if (mWallpaperView == null || mPreferences == null) return;
+
+        boolean enabled = mPreferences.isWallpaperEnabled();
+        boolean portrait = getResources().getConfiguration().orientation != Configuration.ORIENTATION_LANDSCAPE;
+        File file = enabled ? TermuxWallpaperUtils.getWallpaperFile(portrait) : null;
+
+        if (file == null) enabled = false;
+
+        updateWallpaperViewLayout();
+
+        boolean blurEnabled = enabled && mPreferences.isWallpaperBlurEnabled();
+        int blurRadius = mPreferences.getWallpaperBlurRadius();
+        int tintIntensity = mPreferences.getWallpaperTintIntensity();
+
+        mWallpaperView.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        mWallpaperView.setConfig(file, blurEnabled, blurRadius,
+            TermuxAppTheme.getTerminalBackgroundColor(), tintIntensity,
+            TermuxAppTheme.getColorsRevision(), TermuxWallpaperUtils.getCacheDir());
+
+        // android.R.id.content paints an opaque background above the decor-level wallpaper.
+        // Make it transparent while a wallpaper is shown so the bitmap is visible behind the
+        // terminal; restore the solid color when no wallpaper is active.
+        View content = findViewById(android.R.id.content);
+        if (content != null) {
+            content.setBackgroundColor(enabled ? Color.TRANSPARENT
+                : TermuxAppTheme.getBackgroundColor(this));
+        }
+
+        // The window background covers the area behind the soft keyboard, which is outside the
+        // resized activity content. Keep it on the terminal background until the bitmap is ready.
+        if (!enabled || mWallpaperView.getWallpaperBitmap() == null)
+            resetWindowBackground();
+
+        updateBlurBackgrounds();
+    }
+
+    /** Returns whether the sessions drawer is currently drawn over the live blurred content. */
+    public boolean isSessionsDrawerBlurActive() {
+        return mPreferences != null && mPreferences.isWallpaperSessionsDrawerBlurEnabled();
+    }
+
+    private void setupWallpaperView() {
+        // Attach the wallpaper to the decor view instead of android.R.id.content. The content
+        // frame shrinks when the soft keyboard opens; the decor stays at the full window size, so
+        // the wallpaper keeps its scale and position behind the input method.
+        View decor = getWindow().getDecorView();
+        if (!(decor instanceof ViewGroup)) return;
+
+        mWallpaperView = new TermuxWallpaperView(this);
+        mWallpaperView.setClickable(false);
+        mWallpaperView.setFocusable(false);
+        mWallpaperView.setVisibility(View.GONE);
+        mWallpaperView.setOnWallpaperChangedListener(this::onWallpaperChanged);
+
+        updateWallpaperViewLayout();
+        ((ViewGroup) decor).addView(mWallpaperView, 0, mWallpaperView.getLayoutParams());
+    }
+
+    /** Keep the wallpaper layer at the full screen size, ignoring IME and other insets. */
+    private void updateWallpaperViewLayout() {
+        if (mWallpaperView == null) return;
+
+        Point frame = getWallpaperFrame();
+        ViewGroup.LayoutParams params = mWallpaperView.getLayoutParams();
+        if (params == null) {
+            params = new FrameLayout.LayoutParams(frame.x, frame.y);
+            mWallpaperView.setLayoutParams(params);
+        } else if (params.width != frame.x || params.height != frame.y) {
+            params.width = frame.x;
+            params.height = frame.y;
+            mWallpaperView.setLayoutParams(params);
+        }
+    }
+
+    private Point getWallpaperFrame() {
+        boolean portrait = getResources().getConfiguration().orientation
+            != Configuration.ORIENTATION_LANDSCAPE;
+        return TermuxWallpaperUtils.getScreenSize(this, portrait);
+    }
+
+    private void setupLiveBlur() {
+        if (mTerminalView == null || mWallpaperView == null) return;
+
+        mLiveBlurController = new TermuxLiveBlurController(mTerminalView, mWallpaperView);
+        mTerminalView.setOnInvalidateListener(mLiveBlurController::onTerminalInvalidated);
+        mTerminalView.addOnLayoutChangeListener((v, left, top, right, bottom,
+                                                 oldLeft, oldTop, oldRight, oldBottom) ->
+            mLiveBlurController.onLayoutChanged());
+
+        ViewPager toolbar = getTerminalToolbarViewPager();
+        if (toolbar != null) {
+            toolbar.addOnLayoutChangeListener((v, left, top, right, bottom,
+                                               oldLeft, oldTop, oldRight, oldBottom) ->
+                updateTerminalContentPadding());
+        }
+
+        DrawerLayout drawer = getDrawer();
+        if (drawer != null) {
+            drawer.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
+                @Override
+                public void onDrawerStateChanged(int newState) {
+                    if (newState == DrawerLayout.STATE_DRAGGING && mLiveBlurController != null)
+                        mLiveBlurController.onLayoutChanged();
+                }
+
+                @Override
+                public void onDrawerSlide(@NonNull View drawerView, float slideOffset) {
+                    if (mLiveBlurController == null || mPreferences == null) return;
+                    if (!mPreferences.isWallpaperSessionsDrawerBlurEnabled()) return;
+                    // The sampling region depends on the current drawer position, so every frame
+                    // must repaint the drawable while the drawer moves, even during a fling.
+                    drawerView.invalidate();
+                    mLiveBlurController.onPanelMoved();
+                }
+            });
+        }
+    }
+
+    /** Apply the cursor preferences to the terminal view. */
+    public void applyCursorSettings() {
+        if (mTerminalView == null || mPreferences == null) return;
+
+        boolean smooth = mPreferences.isSmoothCursorEnabled();
+
+        int blinkRate = mPreferences.getCursorBlinkRate(-1);
+        if (blinkRate < 0) blinkRate = mProperties.getTerminalCursorBlinkRate();
+        blinkRate = Math.max(0, blinkRate);
+
+        mTerminalView.setSmoothCursorOpacity(mPreferences.getCursorOpacity());
+        mTerminalView.setSmoothCursorBlinkRate(blinkRate);
+        mTerminalView.setSmoothCursorGlowEnabled(mPreferences.isCursorGlowEnabled());
+        mTerminalView.setSmoothCursorGlowIntensity(mPreferences.getCursorGlowIntensity());
+        mTerminalView.setSmoothCursorGlowRadius(dpToPx(mPreferences.getCursorGlowRadius()));
+        mTerminalView.setSmoothCursorGlowPulse(mPreferences.isCursorGlowPulseEnabled());
+        mTerminalView.setSmoothCursorEnabled(smooth);
+
+        if (mTermuxTerminalViewClient != null)
+            mTermuxTerminalViewClient.setTerminalCursorBlinkerState(true);
+    }
+
+    /** Restore the window background to the terminal color when no wallpaper bitmap is shown. */
+    private void resetWindowBackground() {
+        getWindow().setBackgroundDrawable(new ColorDrawable(TermuxAppTheme.getBackgroundColor(this)));
+    }
+
+    private void onWallpaperChanged(@Nullable Bitmap bitmap) {
+        if (bitmap == null || bitmap.isRecycled()) {
+            resetWindowBackground();
+        } else {
+            Point frame = getWallpaperFrame();
+            getWindow().setBackgroundDrawable(
+                new TermuxWallpaperDrawable(bitmap, frame.x, frame.y));
+        }
+
+        if (mLiveBlurController != null) mLiveBlurController.onBackgroundChanged();
+        updateBlurBackgrounds();
+    }
+
+    /** Apply the optional live blurred backgrounds to the extra keys and sessions drawer. */
+    private void updateBlurBackgrounds() {
+        if (mPreferences == null || mWallpaperView == null || mTerminalView == null) return;
+
+        boolean extraKeysBlurEnabled = mPreferences.isWallpaperExtraKeysBlurEnabled();
+        boolean sessionsBlurEnabled = mPreferences.isWallpaperSessionsDrawerBlurEnabled();
+        int surfaceColor = TermuxAppTheme.getSurfaceColor(this);
+        int foregroundColor = TermuxAppTheme.getForegroundColor(this);
+        int tintColor = (BLUR_PANEL_TINT_ALPHA << 24) | (surfaceColor & 0x00ffffff);
+        int borderColor = (BLUR_PANEL_BORDER_ALPHA << 24) | (foregroundColor & 0x00ffffff);
+
+        if (mLiveBlurController != null) {
+            mLiveBlurController.setConfig(extraKeysBlurEnabled, sessionsBlurEnabled,
+                tintColor, borderColor, Math.max(1, dpToPx(1)),
+                TermuxAppTheme.getBackgroundColor(this), dpToPx(BLUR_PANEL_RADIUS_DP));
+        }
+
+        ViewPager toolbar = getTerminalToolbarViewPager();
+        if (toolbar != null) {
+            if (extraKeysBlurEnabled && mLiveBlurController != null) {
+                toolbar.setBackground(mLiveBlurController.getExtraKeysDrawable());
+            } else {
+                toolbar.setBackground(null);
+            }
+        }
+
+        // The page backgrounds must stay transparent so the blur on the pager is visible for both
+        // the extra keys and the text input page.
+        if (mExtraKeysView != null) mExtraKeysView.setBackground(null);
+
+        View drawer = findViewById(R.id.left_drawer);
+        if (drawer != null) {
+            if (sessionsBlurEnabled && mLiveBlurController != null) {
+                drawer.setBackground(mLiveBlurController.getDrawerDrawable());
+            } else {
+                drawer.setBackgroundColor(surfaceColor);
+            }
+        }
+
+        updateTerminalContentPadding();
+    }
+
+    /** Keep the terminal content above the extra keys while the view still draws behind them. */
+    public void updateTerminalContentPadding() {
+        if (mTerminalView == null) return;
+
+        ViewPager toolbar = getTerminalToolbarViewPager();
+        boolean toolbarVisible = toolbar != null && toolbar.getVisibility() == View.VISIBLE;
+        int barHeight = mTerminalToolbarBaseHeight;
+
+        // Never set the bar to zero: an early update before the base height is known used to
+        // collapse it permanently.
+        if (toolbar != null && barHeight > 0
+            && toolbar.getLayoutParams().height != barHeight) {
+            ViewGroup.LayoutParams layoutParams = toolbar.getLayoutParams();
+            layoutParams.height = barHeight;
+            toolbar.setLayoutParams(layoutParams);
+        }
+
+        // Reserve the toolbar height for the terminal grid so the last row of a TUI stays above
+        // the bar. The view still spans the whole window; scrollback keeps drawing into the inset
+        // behind the bar, so content passes under it naturally.
+        int bottomInset = toolbarVisible ? barHeight : 0;
+        if (mTerminalView.getPaddingBottom() != bottomInset) {
+            mTerminalView.setPadding(0, 0, 0, bottomInset);
+            mTerminalView.updateSize();
+            mTerminalView.invalidate();
+        }
+
+        // The sessions drawer keeps its list above the bar.
+        View drawer = findViewById(R.id.left_drawer);
+        if (drawer != null && drawer.getPaddingBottom() != bottomInset) {
+            drawer.setPadding(0, 0, 0, bottomInset);
+        }
+    }
+
+    private int dpToPx(int dp) {
+        return Math.round(dp * getResources().getDisplayMetrics().density);
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // Avoid stretching the previous orientation bitmap while the new one is generated.
+        resetWindowBackground();
+        if (mWallpaperView != null) mWallpaperView.clear();
+        TermuxAppTheme.apply(this);
+        reloadWallpaper();
+    }
+
     private void toggleKeepScreenOn() {
         if (mTerminalView.getKeepScreenOn()) {
             mTerminalView.setKeepScreenOn(false);
@@ -793,6 +1230,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         Logger.logVerbose(LOG_TAG, "onActivityResult: requestCode: " + requestCode + ", resultCode: "  + resultCode + ", data: "  + IntentUtils.getIntentString(data));
+        if (requestCode == REQUEST_PICK_WALLPAPER) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null)
+                setWallpaperFromUri(data.getData());
+            return;
+        }
         if (requestCode == PermissionUtils.REQUEST_GRANT_STORAGE_PERMISSION) {
             requestStoragePermission(true);
         }
@@ -831,6 +1273,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     public void setExtraKeysView(ExtraKeysView extraKeysView) {
         mExtraKeysView = extraKeysView;
+        TermuxAppTheme.applyExtraKeys(extraKeysView, this);
+        updateBlurBackgrounds();
+    }
+
+    public TermuxWallpaperView getWallpaperView() {
+        return mWallpaperView;
     }
 
     public DrawerLayout getDrawer() {
@@ -980,6 +1428,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         setMargins();
         setTerminalToolbarHeight();
+        if (mTerminalView != null) mTerminalView.post(this::updateTerminalContentPadding);
 
         FileReceiverActivity.updateFileReceiverActivityComponentsState(this);
 
@@ -988,6 +1437,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         if (mTermuxTerminalViewClient != null)
             mTermuxTerminalViewClient.onReloadActivityStyling();
+
+        TermuxAppTheme.apply(this);
+        TermuxAppTheme.applyExtraKeys(mExtraKeysView, this);
+        applyCursorSettings();
+        reloadWallpaper();
 
         // To change the activity and drawer theme, activity needs to be recreated.
         // It will destroy the activity, including all stored variables and views, and onCreate()
