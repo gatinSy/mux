@@ -48,6 +48,11 @@ public final class TextStyle {
     /** Normal foreground and background colors and no effects. */
     final static long NORMAL = encode(COLOR_INDEX_FOREGROUND, COLOR_INDEX_BACKGROUND, 0);
 
+    /** Whether the style uses the default foreground and background colors with no effects. */
+    public static boolean isDefaultStyle(long style) {
+        return style == NORMAL;
+    }
+
     static long encode(int foreColor, int backColor, int effect) {
         long result = effect & 0b111111111;
         if ((0xff000000 & foreColor) == 0xff000000) {

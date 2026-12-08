@@ -1,5 +1,6 @@
 package com.termux.terminal;
 
+import android.graphics.Bitmap;
 import android.util.Base64;
 
 import java.nio.charset.StandardCharsets;
@@ -241,6 +242,9 @@ public final class TerminalEmulator {
     /** The terminal cursor styles. */
     private int mCursorStyle = DEFAULT_TERMINAL_CURSOR_STYLE;
 
+    /** The Kitty version reported to applications when the Kitty spoofer is enabled. */
+    public static final String KITTY_VERSION = "0.41.1";
+
 
     /** The normal screen buffer. Stores the characters that appear on the screen of the emulated terminal. */
     private final TerminalBuffer mMainBuffer;
@@ -258,6 +262,9 @@ public final class TerminalEmulator {
     private final TerminalOutput mSession;
 
     TerminalSessionClient mClient;
+
+    /** Whether applications should be told that this terminal is Kitty. */
+    private final boolean mKittySpooferEnabled;
 
     /** Keeps track of the current argument of the current escape sequence. Ranges from 0 to MAX_ESCAPE_PARAMETERS-1. */
     private int mArgIndex;
@@ -350,6 +357,9 @@ public final class TerminalEmulator {
 
     /** The {@link ITermImage} if an iTerm image command is being processed. */
     private ITermImage mITermImage;
+
+    /** The Kitty graphics protocol handler. */
+    private final TerminalKitty mTerminalKitty;
 
 
 
@@ -497,15 +507,21 @@ public final class TerminalEmulator {
     }
 
     public TerminalEmulator(TerminalOutput session, int columns, int rows, int cellWidthPixels, int cellHeightPixels, Integer transcriptRows, TerminalSessionClient client) {
+        this(session, columns, rows, cellWidthPixels, cellHeightPixels, transcriptRows, client, false);
+    }
+
+    public TerminalEmulator(TerminalOutput session, int columns, int rows, int cellWidthPixels, int cellHeightPixels, Integer transcriptRows, TerminalSessionClient client, boolean kittySpooferEnabled) {
         mSession = session;
         mScreen = mMainBuffer = new TerminalBuffer(client, columns, getTerminalTranscriptRows(transcriptRows), rows);
         mAltBuffer = new TerminalBuffer(client, columns, rows, rows);
         mClient = client;
+        mKittySpooferEnabled = kittySpooferEnabled;
         mRows = rows;
         mColumns = columns;
         mCellWidthPixels = cellWidthPixels;
         mCellHeightPixels = cellHeightPixels;
         mTabStop = new boolean[mColumns];
+        mTerminalKitty = new TerminalKitty(client, this);
         reset();
     }
 
@@ -535,6 +551,93 @@ public final class TerminalEmulator {
 
     public int getCellHeightPixels() {
         return mCellHeightPixels;
+    }
+
+    int getCursorRowForKitty() {
+        return mCursorRow;
+    }
+
+    int getCursorColForKitty() {
+        return mCursorCol;
+    }
+
+    void setCursorColForKitty(int col) {
+        mCursorCol = Math.max(0, Math.min(col, mColumns - 1));
+    }
+
+    void linefeedForKitty() {
+        doLinefeed();
+    }
+
+    void writeForKitty(String data) {
+        mSession.write(data);
+    }
+
+    /** Register a virtual placement bitmap, shared by the main and alternate buffers. */
+    int addVirtualTerminalBitmap(Bitmap bitmap, int cellWidth, int cellHeight, int rows) {
+        TerminalBuffer other = mScreen == mAltBuffer ? mMainBuffer : mAltBuffer;
+        int bitmapNum = mScreen.addVirtualTerminalBitmap(bitmap, cellWidth, cellHeight, rows,
+            other == null ? null : other.getTerminalBitmapNums());
+        if (bitmapNum < 0) return -1;
+
+        if (other != null && !other.hasTerminalBitmap(bitmapNum)) {
+            other.putSharedTerminalBitmap(bitmapNum, mScreen.getTerminalBitmapRecord(bitmapNum));
+        }
+        return bitmapNum;
+    }
+
+    void clearTerminalBitmapForKitty(int bitmapNum, boolean bothBuffers) {
+        if (bitmapNum < 0) return;
+        if (bothBuffers) {
+            mMainBuffer.clearTerminalBitmap(bitmapNum);
+            if (mAltBuffer != mMainBuffer) mAltBuffer.clearTerminalBitmap(bitmapNum);
+        } else {
+            mScreen.clearTerminalBitmap(bitmapNum);
+        }
+    }
+
+    /**
+     * Write a Unicode placeholder cell at the cursor and advance the cursor by one column.
+     *
+     * @return The row and column where the cell was written.
+     */
+    int[] writeKittyPlaceholderCell(int bitmapNum, int srcColumn, int srcRow) {
+        final boolean autoWrap = isDecsetInternalBitSet(DECSET_BIT_AUTOWRAP);
+        final boolean cursorInLastColumn = mCursorCol == mRightMargin - 1;
+
+        if (autoWrap && cursorInLastColumn && mAboutToAutoWrap) {
+            mScreen.setLineWrap(mCursorRow);
+            mCursorCol = mLeftMargin;
+            if (mCursorRow + 1 < mBottomMargin) {
+                mCursorRow++;
+            } else {
+                scrollDownOneLine();
+            }
+        }
+
+        int column = mCursorCol;
+        int row = mCursorRow;
+        writeKittyPlaceholderCellAt(row, column, bitmapNum, srcColumn, srcRow);
+
+        if (autoWrap) mAboutToAutoWrap = (mCursorCol == mRightMargin - 1);
+        mCursorCol = Math.min(mCursorCol + 1, mRightMargin - 1);
+        return new int[]{row, column};
+    }
+
+    void updateKittyPlaceholderCell(int row, int column, int bitmapNum, int srcColumn, int srcRow) {
+        writeKittyPlaceholderCellAt(row, column, bitmapNum, srcColumn, srcRow);
+    }
+
+    private void writeKittyPlaceholderCellAt(int row, int column, int bitmapNum,
+                                             int srcColumn, int srcRow) {
+        if (row < 0 || row >= mRows || column < 0 || column >= mColumns) return;
+
+        if (bitmapNum < 0) {
+            mScreen.setChar(column, row, ' ', TextStyle.NORMAL);
+        } else {
+            mScreen.setChar(column, row, ' ',
+                TextStyle.encodeTerminalBitmap(bitmapNum, srcColumn, srcRow));
+        }
     }
 
     public boolean isAlternateBufferActive() {
@@ -1242,7 +1345,7 @@ public final class TerminalEmulator {
                                     break;
                                 case "TN":
                                 case "name":
-                                    responseValue = "xterm";
+                                    responseValue = mKittySpooferEnabled ? "xterm-kitty" : "xterm";
                                     break;
                                 default:
                                     responseValue = KeyHandler.getCodeFromTermcap(trans, isDecsetInternalBitSet(DECSET_BIT_APPLICATION_CURSOR_KEYS),
@@ -1890,6 +1993,13 @@ public final class TerminalEmulator {
 
     private void doCsiBiggerThan(int b) {
         switch (b) {
+            case 'q': // XTVERSION - report the terminal name and version.
+                if (mKittySpooferEnabled) {
+                    mSession.write("\033P>|kitty(" + KITTY_VERSION + ")\033\\");
+                } else {
+                    parseArg(b);
+                }
+                break;
             case 'c': // "${CSI}>c" or "${CSI}>c". Secondary Device Attributes (DA2).
                 // Originally this was used for the terminal to respond with "identification code, firmware version level,
                 // and hardware options" (http://vt100.net/docs/vt510-rm/DA2), with the first "41" meaning the VT420
@@ -2602,7 +2712,14 @@ public final class TerminalEmulator {
                 continueSequence(ESC_APC__ESC);
                 break;
             default:
+                boolean firstCodePoint = mTerminalControlArgs.length() == 0;
                 if (!collectTerminalControlArgs(b)) return;
+                if (firstCodePoint && (b == 'G' || b == 'g')) {
+                    // Kitty image data is base64 encoded and may be sent in large chunks.
+                    // The default control args limit is meant for text commands and would
+                    // truncate the image data before the APC string terminator is received.
+                    setTerminalControlArgsMaxLength(1024 * 1024);
+                }
         }
     }
 
@@ -2612,8 +2729,8 @@ public final class TerminalEmulator {
     private void receiveApcEsc(final int b) {
         switch (b) {
             case '\\':
-                //doApc();
-                //clearApcTypeVariables();
+                doApc();
+                clearApcTypeVariables();
                 break;
             default:
                 // The ESC character was not followed by a \, so insert the ESC and
@@ -2633,7 +2750,18 @@ public final class TerminalEmulator {
     /**
      * Do {@link #ESC_APC}. Check its docs for more info.
      */
-    private void doApc() {}
+    private void doApc() {
+        if (mTerminalControlArgs.length() == 0) return;
+
+        char first = mTerminalControlArgs.charAt(0);
+        if (first == 'G' || first == 'g') {
+            mTerminalKitty.handle(mTerminalControlArgs.toString());
+        } else {
+            mTerminalKitty.abortPending();
+        }
+
+        clearTerminalControlArgs();
+    }
 
 
 
@@ -3290,6 +3418,12 @@ public final class TerminalEmulator {
      */
     private void emitCodePoint(int codePoint) {
         mLastEmittedCodePoint = codePoint;
+
+        // Unicode placeholder cells are drawn as images and are not text.
+        if (mTerminalKitty.handlePlaceholderCodePoint(codePoint, getStyle())) {
+            return;
+        }
+
         if (mUseLineDrawingUsesG0 ? mUseLineDrawingG0 : mUseLineDrawingG1) {
             // http://www.vt100.net/docs/vt102-ug/table5-15.html.
             switch (codePoint) {
@@ -3522,6 +3656,7 @@ public final class TerminalEmulator {
         clearTerminalControlArgs();
         clearOscTypeVariables();
         mITermImage = null;
+        mTerminalKitty.reset();
     }
 
     public String getSelectedText(int x1, int y1, int x2, int y2) {

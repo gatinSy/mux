@@ -1,6 +1,7 @@
 package com.termux.shared.termux.shell.command.environment;
 
 import android.content.Context;
+import android.os.Process;
 
 import androidx.annotation.NonNull;
 
@@ -13,7 +14,9 @@ import com.termux.shared.shell.command.environment.ShellEnvironmentUtils;
 import com.termux.shared.shell.command.environment.ShellCommandShellEnvironment;
 import com.termux.shared.termux.TermuxBootstrap;
 import com.termux.shared.termux.TermuxConstants;
+import com.termux.shared.termux.settings.properties.TermuxAppSharedProperties;
 import com.termux.shared.termux.shell.TermuxShellUtils;
+import com.termux.terminal.TerminalEmulator;
 
 import java.nio.charset.Charset;
 import java.util.HashMap;
@@ -24,6 +27,13 @@ import java.util.HashMap;
 public class TermuxShellEnvironment extends AndroidShellEnvironment {
 
     private static final String LOG_TAG = "TermuxShellEnvironment";
+
+    /**
+     * The Kitty terminfo entry installed by the Termux packages. It is checked before changing
+     * {@code TERM}, since ncurses based applications fail to start when the entry is missing.
+     */
+    private static final String KITTY_TERMINFO_FILE_PATH =
+        TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/share/terminfo/x/xterm-kitty";
 
     /** Environment variable for the termux {@link TermuxConstants#TERMUX_PREFIX_DIR_PATH}. */
     public static final String ENV_PREFIX = "PREFIX";
@@ -90,6 +100,18 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
                 environment.put(ENV_PATH, TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH);
                 environment.remove(ENV_LD_LIBRARY_PATH);
             }
+        }
+
+        TermuxAppSharedProperties properties = TermuxAppSharedProperties.getProperties();
+        if (properties != null && properties.isKittySpooferEnabled()) {
+            environment.put(ENV_TERM_PROGRAM, "kitty");
+            environment.put(ENV_TERM_PROGRAM_VERSION, TerminalEmulator.KITTY_VERSION);
+            environment.put(ENV_KITTY_WINDOW_ID, "1");
+            environment.put(ENV_KITTY_PID, String.valueOf(Process.myPid()));
+            // Kitty identifies itself through TERM, but only report it when its terminfo entry is
+            // available so that ncurses based applications keep working.
+            if (FileUtils.fileExists(KITTY_TERMINFO_FILE_PATH, true))
+                environment.put(ENV_TERM, "xterm-kitty");
         }
 
         return environment;

@@ -21,6 +21,18 @@ public abstract class UnixShellEnvironment implements IShellEnvironment {
     /** Environment variable for the terminal's colour capabilities. */
     public static final String ENV_COLORTERM = "COLORTERM";
 
+    /** Environment variable identifying the terminal program, used by applications to detect terminal features. */
+    public static final String ENV_TERM_PROGRAM = "TERM_PROGRAM";
+
+    /** Environment variable for the version of the program reported by {@link #ENV_TERM_PROGRAM}. */
+    public static final String ENV_TERM_PROGRAM_VERSION = "TERM_PROGRAM_VERSION";
+
+    /** Environment variable used by Kitty aware applications to detect Kitty graphics support. */
+    public static final String ENV_KITTY_WINDOW_ID = "KITTY_WINDOW_ID";
+
+    /** Environment variable used by Kitty aware applications to identify the Kitty process. */
+    public static final String ENV_KITTY_PID = "KITTY_PID";
+
     /** Environment variable for the path of the user's home directory. */
     public static final String ENV_HOME = "HOME";
 

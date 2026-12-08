@@ -287,4 +287,9 @@ public final class TerminalRow {
         return mStyle[column];
     }
 
+    /** Whether the row contains only single width characters, so text and columns align one to one. */
+    public boolean hasNonOneWidthOrSurrogateChars() {
+        return mHasNonOneWidthOrSurrogateChars;
+    }
+
 }

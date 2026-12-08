@@ -45,6 +45,12 @@ public final class TerminalBuffer {
     /** The map for bitmap number to the {@link TerminalBitmap} loaded in the terminal. */
     private final HashMap<Integer, TerminalBitmap> mTerminalBitmaps;
 
+    /**
+     * Bitmaps kept even when no cell references them, used by virtual placements that are only
+     * drawn once Unicode placeholder characters are printed.
+     */
+    private final HashSet<Integer> mPinnedTerminalBitmaps;
+
     /** The time since last garbage collection for all the {@link TerminalBitmap} that are loaded in the terminal. */
     private long mTerminalBitmapsLastGC;
 
@@ -92,6 +98,7 @@ public final class TerminalBuffer {
 
         blockSet(0, 0, columns, screenRows, ' ', TextStyle.NORMAL);
         mTerminalBitmaps = new HashMap<>();
+        mPinnedTerminalBitmaps = new HashSet<>();
         mTerminalBitmapsLastGC = SystemClock.uptimeMillis();
     }
 
@@ -577,6 +584,23 @@ public final class TerminalBuffer {
 
     public synchronized void clearTerminalBitmaps() {
         mTerminalBitmaps.clear();
+        mPinnedTerminalBitmaps.clear();
+    }
+
+    public synchronized boolean hasTerminalBitmap(int bitmapNum) {
+        return mTerminalBitmaps.containsKey(bitmapNum);
+    }
+
+    /** Return the bitmap registered for the specified bitmap number, or `null`. */
+    public synchronized TerminalBitmap getTerminalBitmapRecord(int bitmapNum) {
+        return mTerminalBitmaps.get(bitmapNum);
+    }
+
+    /** Register a bitmap that is shared with another buffer and keep it alive for later display. */
+    public synchronized void putSharedTerminalBitmap(int bitmapNum, TerminalBitmap terminalBitmap) {
+        if (terminalBitmap == null) return;
+        mTerminalBitmaps.put(bitmapNum, terminalBitmap);
+        mPinnedTerminalBitmaps.add(bitmapNum);
     }
 
     public synchronized Bitmap getSixelBitmap(long style) {
@@ -677,8 +701,13 @@ public final class TerminalBuffer {
 
 
     private synchronized int getFreeTerminalBitmapNum() {
+        return getFreeTerminalBitmapNum(null);
+    }
+
+    private synchronized int getFreeTerminalBitmapNum(Set<Integer> reserved) {
         int bitmapNum = TERMINAL_BITMAP__NUM_START;
-        while (mTerminalBitmaps.containsKey(bitmapNum)) {
+        while (mTerminalBitmaps.containsKey(bitmapNum)
+            || (reserved != null && reserved.contains(bitmapNum))) {
             bitmapNum++;
             if (bitmapNum == TERMINAL_BITMAP__NUM_END) {
                 return -1;
@@ -707,6 +736,85 @@ public final class TerminalBuffer {
     }
 
 
+    /**
+     * Add a bitmap at the specified screen cell without changing its size.
+     *
+     * The bitmap is split into cells by {@link TerminalBitmap#buildOrThrow(TerminalBuffer, int, Bitmap, int, int, int, int)}.
+     *
+     * @return Array of `{bitmap number, scroll lines, columns used}` or `null` on failure.
+     */
+    public synchronized int[] addTerminalBitmap(Bitmap bitmap, int x, int y, int cellW, int cellH) {
+        int bitmapNum = getFreeTerminalBitmapNum();
+        if (bitmapNum < TERMINAL_BITMAP__NUM_START) {
+            Logger.logError(mClient, LOG_TAG, "Cannot create more than " + TERMINAL_BITMAP__NUM_END + " bitmaps");
+            return null;
+        }
+
+        TerminalBitmap terminalBitmap = TerminalBitmap.build(this, bitmapNum, bitmap, x, y, cellW, cellH);
+        if (terminalBitmap == null || terminalBitmap.getBitmap() == null) {
+            return null;
+        }
+        mTerminalBitmaps.put(bitmapNum, terminalBitmap);
+
+        doTerminalBitmapsGC(30000);
+        return new int[] {
+            bitmapNum,
+            terminalBitmap.mScrollLines,
+            (terminalBitmap.getBitmap().getWidth() + cellW - 1) / cellW
+        };
+    }
+
+    /**
+     * Add a bitmap for a virtual placement that is displayed by Unicode placeholder cells.
+     *
+     * The bitmap is not written to any cell and is kept in memory until the placement is deleted,
+     * even when no cell references it.
+     *
+     * @param reserved Bitmap numbers that are in use in the buffer that shares this placement.
+     * @return The bitmap number or `-1` on failure.
+     */
+    public synchronized int addVirtualTerminalBitmap(Bitmap bitmap, int cellW, int cellH, int rows,
+                                                     Set<Integer> reserved) {
+        int bitmapNum = getFreeTerminalBitmapNum(reserved);
+        if (bitmapNum < TERMINAL_BITMAP__NUM_START) {
+            Logger.logError(mClient, LOG_TAG, "Cannot create more than " + TERMINAL_BITMAP__NUM_END + " bitmaps");
+            return -1;
+        }
+
+        TerminalBitmap terminalBitmap = new TerminalBitmap(getClient(), bitmapNum, bitmap,
+            cellW, cellH, rows, null);
+        mTerminalBitmaps.put(bitmapNum, terminalBitmap);
+        mPinnedTerminalBitmaps.add(bitmapNum);
+        return bitmapNum;
+    }
+
+    /** Return the bitmap numbers currently registered in this buffer. */
+    public synchronized Set<Integer> getTerminalBitmapNums() {
+        return new HashSet<>(mTerminalBitmaps.keySet());
+    }
+
+    /**
+     * Remove a bitmap from the screen by clearing every cell that references it.
+     *
+     * The text that was overwritten by the bitmap is not restored, matching the existing
+     * sixel and iTerm image behavior.
+     *
+     * @param bitmapNum The bitmap number returned by {@link #addTerminalBitmap(Bitmap, int, int, int, int)}.
+     */
+    public synchronized void clearTerminalBitmap(int bitmapNum) {
+        for (int i = 0; i < mTotalRows; i++) {
+            TerminalRow row = mLines[i];
+            if (row == null || !row.mHasTerminalBitmap) continue;
+            for (int column = 0; column < mColumns; column++) {
+                if (TextStyle.getTerminalBitmapNum(row.getStyle(column)) == bitmapNum) {
+                    row.setChar(column, ' ', TextStyle.NORMAL);
+                }
+            }
+        }
+        mTerminalBitmaps.remove(bitmapNum);
+        mPinnedTerminalBitmaps.remove(bitmapNum);
+    }
+
     /** Remove bitmaps that are completely scrolled out. */
     public synchronized void removeScrolledOutTerminalBitmaps(int row) {
         Set<Integer> bitmapsToRemove = new HashSet<>();
@@ -733,7 +841,9 @@ public final class TerminalBuffer {
         }
 
         for(Integer bitmapStyle : bitmapsToRemove) {
-            mTerminalBitmaps.remove(bitmapStyle);
+            if (!mPinnedTerminalBitmaps.contains(bitmapStyle)) {
+                mTerminalBitmaps.remove(bitmapStyle);
+            }
         }
     }
 
@@ -758,7 +868,7 @@ public final class TerminalBuffer {
 
         Set<Integer> bitmapNums = new HashSet<>(mTerminalBitmaps.keySet());
         for (Integer bitmapNum: bitmapNums) {
-            if (!bitmapsToKeep.contains(bitmapNum)) {
+            if (!bitmapsToKeep.contains(bitmapNum) && !mPinnedTerminalBitmaps.contains(bitmapNum)) {
                 mTerminalBitmaps.remove(bitmapNum);
             }
         }

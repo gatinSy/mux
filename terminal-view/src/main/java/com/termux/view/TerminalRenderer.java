@@ -12,6 +12,7 @@ import android.os.Build;
 import androidx.annotation.Nullable;
 
 import com.termux.terminal.TerminalBuffer;
+import com.termux.terminal.TerminalBitmap;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalRow;
 import com.termux.terminal.TextStyle;
@@ -42,6 +43,11 @@ public final class TerminalRenderer {
     final int mFontLineSpacingAndAscent;
 
     private final float[] asciiMeasures = new float[127];
+    /** Whether every printable ASCII glyph measures exactly one cell in the current typeface. */
+    private final boolean mAsciiWidthsMatchFontWidth;
+    /** Reused source and destination rectangles for bitmap cells to avoid per-cell allocations. */
+    private final Rect mBitmapSrcRect = new Rect();
+    private final RectF mBitmapDestRect = new RectF();
 
     public TerminalRenderer(int textSize, Typeface typeface) {
         this(textSize, typeface, null);
@@ -72,13 +78,21 @@ public final class TerminalRenderer {
             sb.setCharAt(0, (char) i);
             asciiMeasures[i] = mTextPaint.measureText(sb, 0, 1);
         }
+
+        boolean asciiWidthsMatch = true;
+        for (int i = 32; i < asciiMeasures.length; i++) {
+            if (Math.abs(asciiMeasures[i] - mFontWidth) > 0.01f * mFontWidth) {
+                asciiWidthsMatch = false;
+                break;
+            }
+        }
+        mAsciiWidthsMatchFontWidth = asciiWidthsMatch;
     }
 
     /** Render the terminal to a canvas with at a specified row scroll, and an optional rectangular selection. */
     public final void render(TerminalEmulator emulator, Canvas canvas, int topRow,
                              int selectionY1, int selectionY2, int selectionX1, int selectionX2) {
-        render(emulator, canvas, topRow, selectionY1, selectionY2, selectionX1, selectionX2,
-            true, 0);
+        render(emulator, canvas, topRow, selectionY1, selectionY2, selectionX1, selectionX2, true, 0);
     }
 
     /**
@@ -118,6 +132,51 @@ public final class TerminalRenderer {
             TerminalRow lineObject = screen.allocateFullLineIfNecessary(screen.externalToInternalRow(row));
             final char[] line = lineObject.mText;
             final int charsUsedInLine = lineObject.getSpaceUsed();
+            final boolean rowHasBitmap = lineObject.mHasTerminalBitmap;
+
+            // Trailing default-styled spaces have no visible background or text, so skip them.
+            // With reverse video the default style still paints, so nothing can be skipped.
+            int renderEnd = columns;
+            if (!reverseVideo && !lineObject.hasNonOneWidthOrSurrogateChars()) {
+                while (renderEnd > 0) {
+                    final int column = renderEnd - 1;
+                    if (line[column] != ' '
+                        || !TextStyle.isDefaultStyle(lineObject.getStyle(column))
+                        || cursorX == column
+                        || (column >= selx1 && column <= selx2)) {
+                        break;
+                    }
+                    renderEnd--;
+                }
+            }
+            if (renderEnd == 0) continue;
+
+            if (!rowHasBitmap && !lineObject.hasNonOneWidthOrSurrogateChars()
+                && mAsciiWidthsMatchFontWidth && isPlainAscii(line, renderEnd)) {
+                // Fast path for rows of single width ASCII: characters map one to one to columns,
+                // so no width lookup or text measurement is needed while splitting style runs.
+                int runStart = 0;
+                long runStyle = lineObject.getStyle(0);
+                boolean runInsideCursor = cursorX == 0;
+                boolean runInsideSelection = 0 >= selx1 && 0 <= selx2;
+
+                for (int column = 1; column < renderEnd; column++) {
+                    final long style = lineObject.getStyle(column);
+                    final boolean insideCursor = cursorX == column;
+                    final boolean insideSelection = column >= selx1 && column <= selx2;
+                    if (style != runStyle || insideCursor != runInsideCursor || insideSelection != runInsideSelection) {
+                        drawFastTextRun(canvas, line, palette, heightOffset, runStart, column,
+                            runStyle, runInsideCursor, runInsideSelection, cursorShape, reverseVideo);
+                        runStart = column;
+                        runStyle = style;
+                        runInsideCursor = insideCursor;
+                        runInsideSelection = insideSelection;
+                    }
+                }
+                drawFastTextRun(canvas, line, palette, heightOffset, runStart, renderEnd,
+                    runStyle, runInsideCursor, runInsideSelection, cursorShape, reverseVideo);
+                continue;
+            }
 
             long lastRunStyle = 0;
             boolean lastRunInsideCursor = false;
@@ -127,21 +186,35 @@ public final class TerminalRenderer {
             boolean lastRunFontWidthMismatch = false;
             int currentCharIndex = 0;
             float measuredWidthForRun = 0.f;
+            TerminalBitmap lastBitmap = null;
+            int lastBitmapNum = -1;
 
-            for (int column = 0; column < columns; ) {
+            for (int column = 0; column < renderEnd; ) {
                 final char charAtIndex = line[currentCharIndex];
                 final boolean charIsHighsurrogate = Character.isHighSurrogate(charAtIndex);
                 final int charsForCodePoint = charIsHighsurrogate ? 2 : 1;
                 final int codePoint = charIsHighsurrogate ? Character.toCodePoint(charAtIndex, line[currentCharIndex + 1]) : charAtIndex;
                 final long style = lineObject.getStyle(column);
-                if (TextStyle.isTerminalBitmap(style)) {
-                    Bitmap bitmap = screen.getSixelBitmap(style);
-                    if (bitmap != null) {
-                        float left = column * mFontWidth;
-                        float top = heightOffset - mFontLineSpacing;
-                        Rect bitmapSrcRect = screen.getSixelRect(style);
-                        RectF bitmapDestRect = new RectF(left, top, left + mFontWidth, top + mFontLineSpacing);
-                        canvas.drawBitmap(bitmap, bitmapSrcRect, bitmapDestRect, null);
+                if (rowHasBitmap && TextStyle.isTerminalBitmap(style)) {
+                    final int bitmapNum = TextStyle.getTerminalBitmapNum(style);
+                    if (bitmapNum != lastBitmapNum) {
+                        lastBitmap = screen.getTerminalBitmapRecord(bitmapNum);
+                        lastBitmapNum = bitmapNum;
+                    }
+                    if (lastBitmap != null) {
+                        Bitmap bitmap = lastBitmap.getBitmap();
+                        if (bitmap != null) {
+                            final int bitmapX = TextStyle.getTerminalBitmapX(style);
+                            final int bitmapY = TextStyle.getTerminalBitmapY(style);
+                            final int cellWidth = lastBitmap.getCellWidth();
+                            final int cellHeight = lastBitmap.getCellHeight();
+                            mBitmapSrcRect.set(bitmapX * cellWidth, bitmapY * cellHeight,
+                                (bitmapX + 1) * cellWidth, (bitmapY + 1) * cellHeight);
+                            float left = column * mFontWidth;
+                            float top = heightOffset - mFontLineSpacing;
+                            mBitmapDestRect.set(left, top, left + mFontWidth, top + mFontLineSpacing);
+                            canvas.drawBitmap(bitmap, mBitmapSrcRect, mBitmapDestRect, null);
+                        }
                     }
                     column += 1;
                     measuredWidthForRun = 0.f;
@@ -198,7 +271,7 @@ public final class TerminalRenderer {
                 }
             }
 
-            final int columnWidthSinceLastRun = columns - lastRunStartColumn;
+            final int columnWidthSinceLastRun = renderEnd - lastRunStartColumn;
             final int charsSinceLastRun = currentCharIndex - lastRunStartIndex;
             int cursorColor = lastRunInsideCursor ? palette[TextStyle.COLOR_INDEX_CURSOR] : 0;
             boolean invertCursorTextColor = false;
@@ -208,6 +281,30 @@ public final class TerminalRenderer {
             drawTextRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun, lastRunStartIndex, charsSinceLastRun,
                 measuredWidthForRun, cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection);
         }
+    }
+
+    /** Whether a row prefix contains only printable ASCII, which the fast path can draw by column. */
+    private static boolean isPlainAscii(char[] line, int length) {
+        for (int i = 0; i < length; i++) {
+            final char c = line[i];
+            if (c < 32 || c >= 127) return false;
+        }
+        return true;
+    }
+
+    /** Draw a run of single width ASCII cells. */
+    private void drawFastTextRun(Canvas canvas, char[] line, int[] palette, float heightOffset,
+                                 int startColumn, int endColumn, long style, boolean insideCursor,
+                                 boolean insideSelection, int cursorShape, boolean reverseVideo) {
+        final int runColumns = endColumn - startColumn;
+        if (runColumns <= 0) return;
+        final int cursorColor = insideCursor ? palette[TextStyle.COLOR_INDEX_CURSOR] : 0;
+        final boolean invertCursorTextColor = insideCursor && cursorShape == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK;
+        // Measure once per run so drawTextRun can still scale a run whose glyph widths drift.
+        final float measuredWidth = mTextPaint.measureText(line, startColumn, runColumns);
+        drawTextRun(canvas, line, palette, heightOffset, startColumn, runColumns,
+            startColumn, runColumns, measuredWidth, cursorColor, cursorShape, style,
+            reverseVideo || invertCursorTextColor || insideSelection);
     }
 
     private void drawTextRun(Canvas canvas, char[] text, int[] palette, float y, int startColumn, int runWidthColumns,
