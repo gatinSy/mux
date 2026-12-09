@@ -98,18 +98,26 @@ public class ControlSequenceIntroducerTest extends TerminalTestCase {
      *  <ESC>[24m   # no underline (for backwards compat)
      * </pre>
      * <p>
-     * We currently parse the variants, but map them to normal/no underlines as appropriate
+     * The underline shape is stored in the style bits and drawn by the renderer, while the
+     * {@link TextStyle#decodeEffect(long)} bits only say whether a cell is underlined.
      */
     public void testUnderlineVariants() {
         for (String suffix : List.of("", ":1", ":2", ":3", ":4", ":5")) {
             for (String stop : List.of("24", "4:0")) {
                 withTerminalSized(3, 3);
                 enterString("\033[4" + suffix + "m").assertLinesAre("   ", "   ", "   ");
-                assertEquals(TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE, mTerminal.mEffect);
+                assertEquals(TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE, TextStyle.decodeEffect(mTerminal.mEffect));
+                int expectedStyle = TextStyle.UNDERLINE_STYLE_SINGLE;
+                if (suffix.equals(":2")) expectedStyle = TextStyle.UNDERLINE_STYLE_DOUBLE;
+                else if (suffix.equals(":3")) expectedStyle = TextStyle.UNDERLINE_STYLE_CURLY;
+                else if (suffix.equals(":4")) expectedStyle = TextStyle.UNDERLINE_STYLE_DOTTED;
+                else if (suffix.equals(":5")) expectedStyle = TextStyle.UNDERLINE_STYLE_DASHED;
+                assertEquals(expectedStyle, TextStyle.getUnderlineStyle(mTerminal.mEffect));
                 enterString("\033[4;1m").assertLinesAre("   ", "   ", "   ");
-                assertEquals(TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE, mTerminal.mEffect);
+                assertEquals(TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE,
+                    TextStyle.decodeEffect(mTerminal.mEffect));
                 enterString("\033[" + stop + "m").assertLinesAre("   ", "   ", "   ");
-                assertEquals(TextStyle.CHARACTER_ATTRIBUTE_BOLD, mTerminal.mEffect);
+                assertEquals(TextStyle.CHARACTER_ATTRIBUTE_BOLD, TextStyle.decodeEffect(mTerminal.mEffect));
             }
         }
     }
@@ -125,7 +133,26 @@ public class ControlSequenceIntroducerTest extends TerminalTestCase {
         withTerminalSized(3, 3)
             .enterString(b.toString())
             .assertLinesAre("   ", "   ", "   ");
-        assertEquals(TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE, mTerminal.mEffect);
+        assertEquals(TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE, TextStyle.decodeEffect(mTerminal.mEffect));
+    }
+
+    public void testKittyKeyboardFlags() {
+        withTerminalSized(3, 3);
+        assertEnteringStringGivesResponse("\033[?u", "\033[?0u");
+
+        enterString("\033[>3u");
+        assertEquals(3, mTerminal.getKittyKeyboardFlags());
+        assertEnteringStringGivesResponse("\033[?u", "\033[?3u");
+
+        enterString("\033[=8;2u");
+        assertEquals(11, mTerminal.getKittyKeyboardFlags());
+        enterString("\033[=8;3u");
+        assertEquals(3, mTerminal.getKittyKeyboardFlags());
+        enterString("\033[=8u");
+        assertEquals(8, mTerminal.getKittyKeyboardFlags());
+
+        enterString("\033[<u");
+        assertEquals(0, mTerminal.getKittyKeyboardFlags());
     }
 
 }

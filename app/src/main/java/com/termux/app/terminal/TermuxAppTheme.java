@@ -82,18 +82,27 @@ public final class TermuxAppTheme {
         return getTerminalBackgroundColor();
     }
 
-    /** Returns the terminal foreground color, from colors.properties or the default palette. */
-    public static int getForegroundColor(Context context) {
-        Colors colors = load(context);
-        if (colors.active) return colors.foreground;
-        return TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_FOREGROUND];
-    }
-
     /** Returns the drawer surface color, from colors.properties or the app theme. */
     public static int getSurfaceColor(Context context) {
         Colors colors = load(context);
         if (colors.active) return colors.surface;
         return resolveThemeColor(context, R.attr.termuxActivityDrawerBackground, Color.BLACK);
+    }
+
+    /**
+     * Returns the base color of the translucent live blur panels.
+     *
+     * Using the drawer surface color made the panels look milky because it blends the background
+     * towards the foreground. The terminal background keeps the theme hue instead. A light
+     * background is deepened slightly so the panel still separates from the blurred content, while
+     * staying bright enough for the dark text of a light theme.
+     */
+    public static int getBlurPanelTintColor(Context context) {
+        Colors colors = load(context);
+        int base = colors.active ? colors.background
+            : resolveThemeColor(context, R.attr.termuxActivityDrawerBackground, Color.BLACK);
+        float darken = perceivedBrightness(base) >= 148 ? 0.22f : 0.06f;
+        return blend(base, Color.BLACK, darken);
     }
 
     private static int resolveThemeColor(Context context, int attr, int fallback) {

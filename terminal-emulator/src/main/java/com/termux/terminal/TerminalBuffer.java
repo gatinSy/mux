@@ -24,6 +24,9 @@ public final class TerminalBuffer {
 
     private TerminalSessionClient mClient;
 
+    /** SGR 58 underline color applied to cells written as text, {@code 0} for the default color. */
+    private int mCurrentUnderlineColor;
+
     TerminalRow[] mLines;
     /** The length of {@link #mLines}. */
     int mTotalRows;
@@ -370,13 +373,17 @@ public final class TerminalBuffer {
 
                 int currentOldCol = 0;
                 long styleAtCol = 0;
+                int underlineColorAtCol = 0;
                 for (int i = 0; i < lastNonSpaceIndex; i++) {
                     // Note that looping over java character, not cells.
                     char c = oldLine.mText[i];
                     int codePoint = (Character.isHighSurrogate(c)) ? Character.toCodePoint(c, oldLine.mText[++i]) : c;
                     int displayWidth = WcWidth.width(codePoint);
                     // Use the last style if this is a zero-width character:
-                    if (displayWidth > 0) styleAtCol = oldLine.getStyle(currentOldCol);
+                    if (displayWidth > 0) {
+                        styleAtCol = oldLine.getStyle(currentOldCol);
+                        underlineColorAtCol = oldLine.getUnderlineColor(currentOldCol);
+                    }
 
                     // Line wrap as necessary:
                     if (currentOutputExternalColumn + displayWidth > mColumns) {
@@ -392,7 +399,7 @@ public final class TerminalBuffer {
 
                     int offsetDueToCombiningChar = ((displayWidth <= 0 && currentOutputExternalColumn > 0) ? 1 : 0);
                     int outputColumn = currentOutputExternalColumn - offsetDueToCombiningChar;
-                    setChar(outputColumn, currentOutputExternalRow, codePoint, styleAtCol);
+                    setChar(outputColumn, currentOutputExternalRow, codePoint, styleAtCol, underlineColorAtCol);
 
                     if (displayWidth > 0) {
                         if (oldCursorRow == externalOldRow && oldCursorColumn == currentOldCol) {
@@ -529,10 +536,27 @@ public final class TerminalBuffer {
     }
 
     public void setChar(int column, int row, int codePoint, long style) {
+        setChar(column, row, codePoint, style, mCurrentUnderlineColor);
+    }
+
+    /** Set a character together with its SGR 58 underline color (0 when unset). */
+    void setChar(int column, int row, int codePoint, long style, int underlineColor) {
         if (row  < 0 || row >= mScreenRows || column < 0 || column >= mColumns)
             throw new IllegalArgumentException("TerminalBuffer.setChar(): row=" + row + ", column=" + column + ", mScreenRows=" + mScreenRows + ", mColumns=" + mColumns);
         row = externalToInternalRow(row);
-        allocateFullLineIfNecessary(row).setChar(column, codePoint, style);
+        allocateFullLineIfNecessary(row).setChar(column, codePoint, style, underlineColor);
+    }
+
+    /** Set the SGR 58 underline color used for cells written as text, see {@link TextStyle#COLOR_INDEX_FOREGROUND}. */
+    public void setCurrentUnderlineColor(int underlineColor) {
+        if (underlineColor == TextStyle.COLOR_INDEX_FOREGROUND) {
+            mCurrentUnderlineColor = 0;
+        } else if ((underlineColor & 0xff000000) == 0xff000000) {
+            mCurrentUnderlineColor = underlineColor;
+        } else {
+            // Tag indexed colors so that index 0 (black) is not confused with the 0 "default color" marker.
+            mCurrentUnderlineColor = 0x01000000 | underlineColor;
+        }
     }
 
     public long getStyleAt(int externalRow, int column) {
@@ -551,6 +575,8 @@ public final class TerminalBuffer {
                 int foreColor = TextStyle.decodeForeColor(currentStyle);
                 int backColor = TextStyle.decodeBackColor(currentStyle);
                 int effect = TextStyle.decodeEffect(currentStyle);
+                // The underline shape is not part of decodeEffect(), keep it across the change.
+                effect |= (int) (currentStyle & TextStyle.UNDERLINE_STYLE_MASK);
                 if (reverse) {
                     // Clear out the bits to reverse and add them back in reversed:
                     effect = (effect & ~bits) | (bits & ~effect);
@@ -558,6 +584,9 @@ public final class TerminalBuffer {
                     effect |= bits;
                 } else {
                     effect &= ~bits;
+                    // Clearing the underline attribute also drops the kitty underline shape.
+                    if ((bits & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) != 0)
+                        effect &= ~TextStyle.UNDERLINE_STYLE_MASK;
                 }
                 line.mStyle[x] = TextStyle.encode(foreColor, backColor, effect);
             }

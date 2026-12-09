@@ -199,14 +199,12 @@
 
         <!-- Terminal View Preferences -->
         <string name="termux_terminal_view_preferences_title">Terminal View</string>
-        <string name="termux_terminal_view_preferences_summary">Terminal wallpaper, blur, cursor and margin</string>
+        <string name="termux_terminal_view_preferences_summary">Wallpaper, live blur, cursor and layout</string>
 
                 <!-- Terminal View Margin Adjustment -->
-                <string name="termux_terminal_view_terminal_margin_adjustment_title">Terminal Margin Adjustment</string>
-                <string name="termux_terminal_view_terminal_margin_adjustment_off">Terminal margin adjustment will be disabled.</string>
-                <string name="termux_terminal_view_terminal_margin_adjustment_on">Terminal margin adjustment will be enabled.
-                    It should be enabled to try to fix the issue where soft keyboard covers part of extra keys/terminal view.
-                    If it causes screen flickering on your devices, then disable it. (Default)</string>
+                <string name="termux_terminal_view_terminal_margin_adjustment_title">Keyboard margin adjustment</string>
+                <string name="termux_terminal_view_terminal_margin_adjustment_off">The terminal does not resize when the soft keyboard opens.</string>
+                <string name="termux_terminal_view_terminal_margin_adjustment_on">The terminal shrinks when the soft keyboard opens so the bottom rows stay visible. Disable this if it causes screen flickering. (Default)</string>
 
 
 
@@ -226,9 +224,11 @@
 
         <!-- Blur Radius -->
         <string name="termux_appearance_blur_radius_title">Blur radius</string>
+        <string name="termux_appearance_blur_radius_summary">Larger values hide more wallpaper detail.</string>
 
         <!-- Tint Intensity -->
         <string name="termux_appearance_tint_intensity_title">Tint intensity</string>
+        <string name="termux_appearance_tint_intensity_summary">Darkens or lightens the wallpaper to keep the text readable.</string>
 
         <!-- Cursor Category -->
         <string name="termux_appearance_cursor_category">Cursor</string>
@@ -241,33 +241,31 @@
         <!-- Cursor Opacity -->
         <string name="termux_appearance_cursor_opacity_title">Cursor opacity</string>
 
-        <!-- Cursor Blink Rate -->
-        <string name="termux_appearance_cursor_blink_rate_title">Blink rate (ms)</string>
-        <string name="termux_appearance_cursor_blink_rate_reset_title">Restore default rate</string>
-        <string name="termux_appearance_cursor_blink_rate_reset_summary">Uses the terminal-cursor-blink-rate value from termux.properties.</string>
-
         <!-- Cursor Glow -->
         <string name="termux_appearance_cursor_glow_title">Cursor glow</string>
         <string name="termux_appearance_cursor_glow_off">The cursor is drawn without glow.</string>
-        <string name="termux_appearance_cursor_glow_on">The cursor is drawn with a radial white glow.</string>
+        <string name="termux_appearance_cursor_glow_on">The cursor is drawn with a soft halo in the cursor color.</string>
         <string name="termux_appearance_cursor_glow_intensity_title">Glow intensity</string>
         <string name="termux_appearance_cursor_glow_radius_title">Glow radius (dp)</string>
         <string name="termux_appearance_cursor_glow_pulse_title">Pulse glow</string>
         <string name="termux_appearance_cursor_glow_pulse_off">The glow stays fixed.</string>
         <string name="termux_appearance_cursor_glow_pulse_on">The glow intensity and radius oscillate softly.</string>
 
-        <!-- Others Category -->
-        <string name="termux_appearance_others_category">Misc</string>
+        <!-- Interface Category -->
+        <string name="termux_appearance_interface_category">Interface</string>
+
+        <!-- Terminal Category -->
+        <string name="termux_appearance_terminal_category">Terminal</string>
 
         <!-- Extra Keys Blur -->
         <string name="termux_appearance_extra_keys_blur_title">Blur extra keys</string>
-        <string name="termux_appearance_extra_keys_blur_off">The extra keys use the terminal background color.</string>
-        <string name="termux_appearance_extra_keys_blur_on">The extra keys use the blurred terminal content.</string>
+        <string name="termux_appearance_extra_keys_blur_off">The extra keys use the solid terminal background.</string>
+        <string name="termux_appearance_extra_keys_blur_on">The extra keys float over a blurred copy of the terminal.</string>
 
         <!-- Sessions Drawer Blur -->
         <string name="termux_appearance_sessions_blur_title">Blur sessions menu</string>
-        <string name="termux_appearance_sessions_blur_off">The sessions menu uses the terminal background color.</string>
-        <string name="termux_appearance_sessions_blur_on">The sessions menu uses the blurred terminal content.</string>
+        <string name="termux_appearance_sessions_blur_off">The sessions menu uses the solid terminal background.</string>
+        <string name="termux_appearance_sessions_blur_on">The sessions menu floats over a blurred copy of the terminal.</string>
 
     <!-- Termux:API App Preferences -->
     <string name="termux_api_preferences_title">&TERMUX_API_APP_NAME;</string>

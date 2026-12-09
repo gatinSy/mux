@@ -6,7 +6,6 @@ import android.os.Handler;
 import android.os.Looper;
 
 import androidx.annotation.Keep;
-import androidx.preference.Preference;
 import androidx.preference.PreferenceDataStore;
 import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.PreferenceManager;
@@ -18,12 +17,9 @@ import com.termux.app.TermuxActivity;
 import com.termux.app.terminal.TermuxWallpaperUtils;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_APP;
-import com.termux.shared.termux.settings.properties.TermuxAppSharedProperties;
 
 @Keep
 public class TerminalViewPreferencesFragment extends PreferenceFragmentCompat {
-
-    private static final String KEY_CURSOR_BLINK_RATE_RESET = "cursor_blink_rate_reset";
 
     private static final long RELOAD_DEBOUNCE_MILLIS = 150;
 
@@ -42,8 +38,6 @@ public class TerminalViewPreferencesFragment extends PreferenceFragmentCompat {
 
     private SwitchPreferenceCompat mSmoothCursorPreference;
     private SeekBarPreference mCursorOpacityPreference;
-    private SeekBarPreference mCursorBlinkRatePreference;
-    private Preference mCursorBlinkRateResetPreference;
     private SwitchPreferenceCompat mCursorGlowPreference;
     private SeekBarPreference mCursorGlowIntensityPreference;
     private SeekBarPreference mCursorGlowRadiusPreference;
@@ -68,8 +62,6 @@ public class TerminalViewPreferencesFragment extends PreferenceFragmentCompat {
 
         mSmoothCursorPreference = findPreference(TERMUX_APP.KEY_CURSOR_SMOOTH_ENABLED);
         mCursorOpacityPreference = findPreference(TERMUX_APP.KEY_CURSOR_OPACITY);
-        mCursorBlinkRatePreference = findPreference(TERMUX_APP.KEY_CURSOR_BLINK_RATE);
-        mCursorBlinkRateResetPreference = findPreference(KEY_CURSOR_BLINK_RATE_RESET);
         mCursorGlowPreference = findPreference(TERMUX_APP.KEY_CURSOR_GLOW_ENABLED);
         mCursorGlowIntensityPreference = findPreference(TERMUX_APP.KEY_CURSOR_GLOW_INTENSITY);
         mCursorGlowRadiusPreference = findPreference(TERMUX_APP.KEY_CURSOR_GLOW_RADIUS);
@@ -134,26 +126,6 @@ public class TerminalViewPreferencesFragment extends PreferenceFragmentCompat {
             });
         }
 
-        if (mCursorBlinkRatePreference != null) {
-            mCursorBlinkRatePreference.setOnPreferenceChangeListener((preference, newValue) -> {
-                reloadWallpaper(true);
-                return true;
-            });
-        }
-
-        if (mCursorBlinkRateResetPreference != null) {
-            mCursorBlinkRateResetPreference.setOnPreferenceClickListener(preference -> {
-                Context resetContext = getContext();
-                if (resetContext == null) return false;
-                int rate = TermuxAppSharedProperties.getProperties().getTerminalCursorBlinkRate();
-                TerminalViewPreferencesDataStore.getInstance(resetContext)
-                    .putInt(TERMUX_APP.KEY_CURSOR_BLINK_RATE, rate);
-                if (mCursorBlinkRatePreference != null) mCursorBlinkRatePreference.setValue(rate);
-                reloadWallpaper(false);
-                return true;
-            });
-        }
-
         if (mCursorGlowPreference != null) {
             mCursorGlowPreference.setOnPreferenceChangeListener((preference, newValue) -> {
                 mHandler.post(this::updateEnabledStates);
@@ -207,8 +179,6 @@ public class TerminalViewPreferencesFragment extends PreferenceFragmentCompat {
         boolean glowEnabled = smoothCursorEnabled && mCursorGlowPreference != null && mCursorGlowPreference.isChecked();
 
         if (mCursorOpacityPreference != null) mCursorOpacityPreference.setEnabled(smoothCursorEnabled);
-        if (mCursorBlinkRatePreference != null) mCursorBlinkRatePreference.setEnabled(smoothCursorEnabled);
-        if (mCursorBlinkRateResetPreference != null) mCursorBlinkRateResetPreference.setEnabled(smoothCursorEnabled);
         if (mCursorGlowPreference != null) mCursorGlowPreference.setEnabled(smoothCursorEnabled);
         if (mCursorGlowIntensityPreference != null) mCursorGlowIntensityPreference.setEnabled(glowEnabled);
         if (mCursorGlowRadiusPreference != null) mCursorGlowRadiusPreference.setEnabled(glowEnabled);
@@ -315,9 +285,6 @@ class TerminalViewPreferencesDataStore extends PreferenceDataStore {
             case TERMUX_APP.KEY_WALLPAPER_TINT_INTENSITY:
                 mPreferences.setWallpaperTintIntensity(value);
                 break;
-            case TERMUX_APP.KEY_CURSOR_BLINK_RATE:
-                mPreferences.setCursorBlinkRate(value);
-                break;
             case TERMUX_APP.KEY_CURSOR_OPACITY:
                 mPreferences.setCursorOpacity(value);
                 break;
@@ -341,11 +308,6 @@ class TerminalViewPreferencesDataStore extends PreferenceDataStore {
                 return mPreferences.getWallpaperBlurRadius();
             case TERMUX_APP.KEY_WALLPAPER_TINT_INTENSITY:
                 return mPreferences.getWallpaperTintIntensity();
-            case TERMUX_APP.KEY_CURSOR_BLINK_RATE: {
-                int stored = mPreferences.getCursorBlinkRate(Integer.MIN_VALUE);
-                if (stored != Integer.MIN_VALUE) return stored;
-                return TermuxAppSharedProperties.getProperties().getTerminalCursorBlinkRate();
-            }
             case TERMUX_APP.KEY_CURSOR_OPACITY:
                 return mPreferences.getCursorOpacity();
             case TERMUX_APP.KEY_CURSOR_GLOW_INTENSITY:

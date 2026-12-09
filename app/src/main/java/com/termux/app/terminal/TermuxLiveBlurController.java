@@ -27,6 +27,9 @@ import com.termux.view.TerminalView;
 public final class TermuxLiveBlurController {
 
     private static final int FALLBACK_SCALE = 4;
+    /** Coalesce repeated terminal invalidations into at most one capture per frame. */
+    private static final long FRAME_DELAY_MILLIS = 16;
+    /** Software blur is heavier than the hardware effect, so capture it at roughly 30 fps. */
     private static final long FALLBACK_FRAME_DELAY_MILLIS = 33;
 
     private final TerminalView mTerminalView;
@@ -36,7 +39,6 @@ public final class TermuxLiveBlurController {
 
     private final Paint mBitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint mTintPaint = new Paint();
-    private final Paint mBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Rect mSourceRect = new Rect();
     private final RectF mDestinationRect = new RectF();
     private final int[] mTerminalLocation = new int[2];
@@ -51,8 +53,6 @@ public final class TermuxLiveBlurController {
     private boolean mExtraKeysEnabled;
     private boolean mDrawerEnabled;
     private int mTintColor;
-    private int mBorderColor;
-    private int mBorderWidth;
     private int mBaseColor;
     private int mBlurRadius;
 
@@ -79,7 +79,6 @@ public final class TermuxLiveBlurController {
     public TermuxLiveBlurController(TerminalView terminalView, TermuxWallpaperView wallpaperView) {
         mTerminalView = terminalView;
         mWallpaperView = wallpaperView;
-        mBorderPaint.setStyle(Paint.Style.STROKE);
     }
 
     /** Create the drawable used as the extra keys background. */
@@ -102,23 +101,18 @@ public final class TermuxLiveBlurController {
 
     /** Update the live blur configuration. Colors use the same format as {@link android.graphics.Color}. */
     public void setConfig(boolean extraKeysEnabled, boolean drawerEnabled, int tintColor,
-                          int borderColor, int borderWidth, int baseColor, int blurRadius) {
+                          int baseColor, int blurRadius) {
         boolean changed = mExtraKeysEnabled != extraKeysEnabled
             || mDrawerEnabled != drawerEnabled
             || mTintColor != tintColor
-            || mBorderColor != borderColor
-            || mBorderWidth != borderWidth
             || mBaseColor != baseColor
             || mBlurRadius != blurRadius;
 
         mExtraKeysEnabled = extraKeysEnabled;
         mDrawerEnabled = drawerEnabled;
         mTintColor = tintColor;
-        mBorderColor = borderColor;
-        mBorderWidth = borderWidth;
         mBaseColor = baseColor;
         mBlurRadius = Math.max(1, blurRadius);
-        mBorderPaint.setStrokeWidth(mBorderWidth);
 
         if (changed) {
             mDirty = true;
@@ -172,7 +166,8 @@ public final class TermuxLiveBlurController {
         if (!hasEnabledPanel() || mInvalidateScheduled) return;
 
         mInvalidateScheduled = true;
-        long delay = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? 0L : FALLBACK_FRAME_DELAY_MILLIS;
+        long delay = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            ? FRAME_DELAY_MILLIS : FALLBACK_FRAME_DELAY_MILLIS;
         mHandler.postDelayed(mInvalidateRunnable, delay);
     }
 
@@ -197,20 +192,6 @@ public final class TermuxLiveBlurController {
             mTintPaint.setColor(mTintColor);
             canvas.drawRect(bounds, mTintPaint);
         }
-
-        drawBorder(canvas, bounds, edge);
-    }
-
-    private void drawBorder(Canvas canvas, Rect bounds, int edge) {
-        if ((mBorderColor >>> 24) == 0 || mBorderWidth <= 0) return;
-
-        // The extra keys panel has no border: a line along its top edge looked like a thin strip
-        // of background above the bar.
-        if (edge != TermuxBlurBackgroundDrawable.EDGE_RIGHT) return;
-
-        mBorderPaint.setColor(mBorderColor);
-        float x = bounds.right - mBorderWidth * 0.5f;
-        canvas.drawLine(x, bounds.top, x, bounds.bottom, mBorderPaint);
     }
 
     private void ensureContent(boolean hardware) {

@@ -80,6 +80,8 @@ public final class TermuxWallpaperView extends View {
     /** Reference frame used to crop and scale the wallpaper, independent of the view size. */
     private int mFrameWidth;
     private int mFrameHeight;
+    /** Orientation the frame was resolved for, so a rotation without a full reload still updates it. */
+    private int mFrameOrientation = Configuration.ORIENTATION_UNDEFINED;
 
     private final Runnable mReloadRunnable = this::reload;
 
@@ -134,6 +136,7 @@ public final class TermuxWallpaperView extends View {
         mFile = null;
         mFrameWidth = 0;
         mFrameHeight = 0;
+        mFrameOrientation = Configuration.ORIENTATION_UNDEFINED;
     }
 
     /** Drop the current bitmap, for example before generating one for a new orientation. */
@@ -143,6 +146,7 @@ public final class TermuxWallpaperView extends View {
         recycleBitmap();
         mFrameWidth = 0;
         mFrameHeight = 0;
+        mFrameOrientation = Configuration.ORIENTATION_UNDEFINED;
         notifyListener(null);
         invalidate();
     }
@@ -246,21 +250,32 @@ public final class TermuxWallpaperView extends View {
         if (!TermuxWallpaperUtils.computeCropRects(bitmap, frameWidth, frameHeight,
             mSourceRect, mDestinationRect)) return;
 
+        // The view is laid out at the window size while the fixed frame is the full screen size.
+        // Center the frame in the view so an IME-shrunk window shows the middle band instead of
+        // anchoring to the top-left. Use the view size, not the canvas clip, because the clip is
+        // the dirty rectangle during partial draws and would make the wallpaper jump.
+        float offsetX = (width - frameWidth) * 0.5f;
+        float offsetY = (height - frameHeight) * 0.5f;
+
         int save = canvas.save();
         canvas.clipRect(0, 0, width, height);
+        canvas.translate(Math.min(0.f, offsetX), Math.min(0.f, offsetY));
         canvas.drawBitmap(bitmap, mSourceRect, mDestinationRect, mPaint);
         canvas.restoreToCount(save);
     }
 
     /** Resolve the fixed wallpaper frame for the current orientation. */
     private void ensureFrameSize() {
-        if (mFrameWidth > 0 && mFrameHeight > 0) return;
-
         boolean portrait = getResources().getConfiguration().orientation
             != Configuration.ORIENTATION_LANDSCAPE;
+        int orientation = portrait ? Configuration.ORIENTATION_PORTRAIT
+            : Configuration.ORIENTATION_LANDSCAPE;
+        if (mFrameWidth > 0 && mFrameHeight > 0 && mFrameOrientation == orientation) return;
+
         Point size = TermuxWallpaperUtils.getScreenSize(getContext(), portrait);
         mFrameWidth = size.x;
         mFrameHeight = size.y;
+        mFrameOrientation = orientation;
     }
 
     @Nullable

@@ -51,6 +51,8 @@ public final class TerminalRow {
     boolean mHasNonOneWidthOrSurrogateChars;
     /** If this row has a {@link TerminalBitmap}. Used for performance only. */
     public boolean mHasTerminalBitmap;
+    /** Optional per cell underline color, {@code 0} meaning the default foreground color. */
+    private int[] mUnderlineColors;
 
     /** Construct a blank row (containing only whitespace, ' ') with a specified style. */
     public TerminalRow(int columns, long style) {
@@ -67,6 +69,10 @@ public final class TerminalRow {
         final int x2 = line.findStartOfColumn(sourceX2);
         boolean startingFromSecondHalfOfWideChar = (sourceX1 > 0 && line.wideDisplayCharacterStartingAt(sourceX1 - 1));
         final char[] sourceChars = (this == line) ? Arrays.copyOf(line.mText, line.mText.length) : line.mText;
+        // Styled underlines use their own array, snapshot it too when copying a row onto itself,
+        // since the destination would otherwise overwrite unread source cells.
+        final int[] sourceUnderlineColors = (this == line && mUnderlineColors != null)
+            ? Arrays.copyOf(mUnderlineColors, mUnderlineColors.length) : line.mUnderlineColors;
         int latestNonCombiningWidth = 0;
         for (int i = x1; i < x2; i++) {
             char sourceChar = sourceChars[i];
@@ -82,7 +88,8 @@ public final class TerminalRow {
                 sourceX1 += latestNonCombiningWidth;
                 latestNonCombiningWidth = w;
             }
-            setChar(destinationX, codePoint, line.getStyle(sourceX1));
+            setChar(destinationX, codePoint, line.getStyle(sourceX1),
+                sourceUnderlineColors == null ? 0 : sourceUnderlineColors[sourceX1]);
         }
     }
 
@@ -146,6 +153,7 @@ public final class TerminalRow {
     public void clear(long style) {
         Arrays.fill(mText, ' ');
         Arrays.fill(mStyle, style);
+        if (mUnderlineColors != null) Arrays.fill(mUnderlineColors, 0);
         mSpaceUsed = mColumns;
         mHasNonOneWidthOrSurrogateChars = false;
         mHasTerminalBitmap = false;
@@ -153,10 +161,16 @@ public final class TerminalRow {
 
     // https://github.com/steven676/Android-Terminal-Emulator/commit/9a47042620bec87617f0b4f5d50568535668fe26
     public void setChar(int columnToSet, int codePoint, long style) {
+        setChar(columnToSet, codePoint, style, 0);
+    }
+
+    /** Set a character together with its SGR 58 underline color (0 when unset). */
+    void setChar(int columnToSet, int codePoint, long style, int underlineColor) {
         if (columnToSet  < 0 || columnToSet >= mStyle.length)
             throw new IllegalArgumentException("TerminalRow.setChar(): columnToSet=" + columnToSet + ", codePoint=" + codePoint + ", style=" + style);
 
         mStyle[columnToSet] = style;
+        setUnderlineColor(columnToSet, underlineColor);
 
         if (!mHasTerminalBitmap && TextStyle.isTerminalBitmap(style)) {
             mHasTerminalBitmap = true;
@@ -285,6 +299,20 @@ public final class TerminalRow {
 
     public final long getStyle(int column) {
         return mStyle[column];
+    }
+
+    /** The underline color stored for a cell, {@code 0} if the default foreground color is used. */
+    public final int getUnderlineColor(int column) {
+        return mUnderlineColors == null ? 0 : mUnderlineColors[column];
+    }
+
+    private void setUnderlineColor(int column, int underlineColor) {
+        if (underlineColor != 0) {
+            if (mUnderlineColors == null) mUnderlineColors = new int[mColumns];
+            mUnderlineColors[column] = underlineColor;
+        } else if (mUnderlineColors != null) {
+            mUnderlineColors[column] = 0;
+        }
     }
 
     /** Whether the row contains only single width characters, so text and columns align one to one. */

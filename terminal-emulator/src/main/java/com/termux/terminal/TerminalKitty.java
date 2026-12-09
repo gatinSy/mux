@@ -1588,6 +1588,11 @@ public final class TerminalKitty {
 
 
 
+    /** Fast check used on the hot text path; true when the code point may be consumed as a placeholder. */
+    boolean mayConsumePlaceholder(int codePoint) {
+        return codePoint == PLACEHOLDER_CODE_POINT || mPlaceholderPending;
+    }
+
     /**
      * Handle a code point that belongs to a Unicode placeholder cell.
      *

@@ -306,19 +306,6 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
             Math.min(TERMUX_APP.MAX_VALUE_CURSOR_OPACITY, Math.max(TERMUX_APP.MIN_VALUE_CURSOR_OPACITY, value)), false);
     }
 
-    public int getCursorBlinkRate() {
-        return SharedPreferenceUtils.getInt(mSharedPreferences, TERMUX_APP.KEY_CURSOR_BLINK_RATE, TERMUX_APP.DEFAULT_VALUE_CURSOR_BLINK_RATE);
-    }
-
-    public int getCursorBlinkRate(int defaultValue) {
-        return SharedPreferenceUtils.getInt(mSharedPreferences, TERMUX_APP.KEY_CURSOR_BLINK_RATE, defaultValue);
-    }
-
-    public void setCursorBlinkRate(int value) {
-        SharedPreferenceUtils.setInt(mSharedPreferences, TERMUX_APP.KEY_CURSOR_BLINK_RATE,
-            Math.min(TERMUX_APP.MAX_VALUE_CURSOR_BLINK_RATE, Math.max(TERMUX_APP.MIN_VALUE_CURSOR_BLINK_RATE, value)), false);
-    }
-
     public boolean isCursorGlowEnabled() {
         return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_CURSOR_GLOW_ENABLED, TERMUX_APP.DEFAULT_VALUE_CURSOR_GLOW_ENABLED);
     }

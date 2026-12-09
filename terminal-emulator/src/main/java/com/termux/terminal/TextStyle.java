@@ -8,7 +8,7 @@ package com.termux.terminal;
  * <p>
  * The bit layout is:
  * </p>
- * - 16 flags (11 currently used).
+ * - 16 flags (14 currently used).
  * - 24 for foreground color (only 9 first bits if a color index).
  * - 24 for background color (only 9 first bits if a color index).
  */
@@ -38,6 +38,21 @@ public final class TextStyle {
     /** If true, character represents a {@link TerminalBitmap} slice, not text. */
     public final static int TERMINAL_BITMAP = 1 << 15;
 
+    /**
+     * Underline shape, stored in bits 11-13. This follows the kitty protocol values for the
+     * `SGR 4:x` sub parameter (https://sw.kovidgoyal.net/kitty/underlines/). The
+     * {@link #CHARACTER_ATTRIBUTE_UNDERLINE} flag still says whether anything is underlined, so
+     * code that only cares about the presence of an underline keeps working.
+     */
+    public final static int UNDERLINE_STYLE_MASK = 0b111 << 11;
+    public final static int UNDERLINE_STYLE_SHIFT = 11;
+    public final static int UNDERLINE_STYLE_NONE = 0;
+    public final static int UNDERLINE_STYLE_SINGLE = 1;
+    public final static int UNDERLINE_STYLE_DOUBLE = 2;
+    public final static int UNDERLINE_STYLE_CURLY = 3;
+    public final static int UNDERLINE_STYLE_DOTTED = 4;
+    public final static int UNDERLINE_STYLE_DASHED = 5;
+
     public final static int COLOR_INDEX_FOREGROUND = 256;
     public final static int COLOR_INDEX_BACKGROUND = 257;
     public final static int COLOR_INDEX_CURSOR = 258;
@@ -54,7 +69,7 @@ public final class TextStyle {
     }
 
     static long encode(int foreColor, int backColor, int effect) {
-        long result = effect & 0b111111111;
+        long result = (effect & 0b111111111) | (effect & UNDERLINE_STYLE_MASK);
         if ((0xff000000 & foreColor) == 0xff000000) {
             // 24-bit color.
             result |= CHARACTER_ATTRIBUTE_TRUECOLOR_FOREGROUND | ((foreColor & 0x00ffffffL) << 40L);
@@ -91,7 +106,20 @@ public final class TextStyle {
     }
 
     public static int decodeEffect(long style) {
-        return (int) (style & 0b11111111111);
+        return (int) (style & 0b111111111);
+    }
+
+    /** The kitty underline shape stored in the style, see {@link #UNDERLINE_STYLE_MASK}. */
+    public static int getUnderlineStyle(long style) {
+        return (int) ((style & UNDERLINE_STYLE_MASK) >>> UNDERLINE_STYLE_SHIFT);
+    }
+
+    /** Build the underline shape bits for the style, values outside 0-5 are clamped to single. */
+    public static int encodeUnderlineStyle(int underlineStyle) {
+        if (underlineStyle < UNDERLINE_STYLE_NONE || underlineStyle > UNDERLINE_STYLE_DASHED) {
+            underlineStyle = UNDERLINE_STYLE_SINGLE;
+        }
+        return underlineStyle << UNDERLINE_STYLE_SHIFT;
     }
 
 

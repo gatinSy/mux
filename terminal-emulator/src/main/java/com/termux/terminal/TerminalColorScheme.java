@@ -61,12 +61,16 @@ public final class TerminalColorScheme {
 
     public final int[] mDefaultColors = new int[TextStyle.NUM_INDEXED_COLORS];
 
+    /** Whether the color scheme defined an explicit cursor color instead of the automatic one. */
+    public boolean mCursorColorConfigured;
+
     public TerminalColorScheme() {
         reset();
     }
 
     private void reset() {
         System.arraycopy(DEFAULT_COLORSCHEME, 0, mDefaultColors, 0, TextStyle.NUM_INDEXED_COLORS);
+        mCursorColorConfigured = false;
     }
 
     public void updateWith(Properties props) {
@@ -103,6 +107,7 @@ public final class TerminalColorScheme {
 
         if (!cursorPropExists)
             setCursorColorForBackground();
+        mCursorColorConfigured = cursorPropExists;
     }
 
     /**

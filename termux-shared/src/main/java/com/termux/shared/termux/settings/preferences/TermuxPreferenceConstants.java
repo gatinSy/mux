@@ -233,15 +233,6 @@ public final class TermuxPreferenceConstants {
         public static final int MAX_VALUE_CURSOR_OPACITY = 100;
 
         /**
-         * Defines the key for the smooth cursor blink rate in milliseconds. A value below 0 means
-         * the value from {@code termux.properties} should be used.
-         */
-        public static final String KEY_CURSOR_BLINK_RATE = "cursor_blink_rate";
-        public static final int DEFAULT_VALUE_CURSOR_BLINK_RATE = -1;
-        public static final int MIN_VALUE_CURSOR_BLINK_RATE = 0;
-        public static final int MAX_VALUE_CURSOR_BLINK_RATE = 2000;
-
-        /**
          * Defines the key for whether the cursor glow is enabled.
          */
         public static final String KEY_CURSOR_GLOW_ENABLED = "cursor_glow_enabled";
@@ -257,9 +248,9 @@ public final class TermuxPreferenceConstants {
          * Defines the key for the cursor glow radius in dp.
          */
         public static final String KEY_CURSOR_GLOW_RADIUS = "cursor_glow_radius";
-        public static final int DEFAULT_VALUE_CURSOR_GLOW_RADIUS = 24;
+        public static final int DEFAULT_VALUE_CURSOR_GLOW_RADIUS = 20;
         public static final int MIN_VALUE_CURSOR_GLOW_RADIUS = 4;
-        public static final int MAX_VALUE_CURSOR_GLOW_RADIUS = 64;
+        public static final int MAX_VALUE_CURSOR_GLOW_RADIUS = 48;
 
         /**
          * Defines the key for whether the cursor glow pulses.

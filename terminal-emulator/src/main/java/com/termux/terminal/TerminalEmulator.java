@@ -172,6 +172,13 @@ public final class TerminalEmulator {
     private static final int ESC_CSI_UNSUPPORTED_PARAMETER_BYTE = 22;
     /** Escape processing: ESC [ <parameter bytes> <intermediate bytes> */
     private static final int ESC_CSI_UNSUPPORTED_INTERMEDIATE_BYTE = 23;
+    /** Escape processing: `ESC [ =` for the kitty keyboard protocol set flags command. */
+    private static final int ESC_CSI_EQUALS = 24;
+    /** Escape processing: `ESC [ <` for the kitty keyboard protocol pop flags command. */
+    private static final int ESC_CSI_LESS_THAN = 25;
+
+    /** All kitty keyboard protocol flags currently defined (disambiguate to report associated text). */
+    private static final int KITTY_KEYBOARD_FLAGS_MASK = 0b11111;
 
     /** The number of parameter arguments including colon separated sub-parameters. */
     private static final int MAX_ESCAPE_PARAMETERS = 32;
@@ -430,6 +437,12 @@ public final class TerminalEmulator {
 
     /** Current {@link TextStyle} effect. */
     int mEffect;
+
+    /** Kitty keyboard protocol flags requested by the running application, 0 when disabled. */
+    private int mKittyKeyboardFlags;
+    /** Saved flag sets for the kitty keyboard protocol push/pop stack. */
+    private final int[] mKittyKeyboardStack = new int[8];
+    private int mKittyKeyboardStackSize;
 
     /**
      * The number of scrolled lines since last calling {@link #clearScrollCounter()}. Used for moving selection up along
@@ -1006,6 +1019,12 @@ public final class TerminalEmulator {
                         break;
                     case ESC_CSI_BIGGERTHAN:
                         doCsiBiggerThan(b);
+                        break;
+                    case ESC_CSI_EQUALS:
+                        doCsiEquals(b);
+                        break;
+                    case ESC_CSI_LESS_THAN:
+                        doCsiLessThan(b);
                         break;
                     case ESC_CSI_DOLLAR:
                         boolean originMode = isDecsetInternalBitSet(DECSET_BIT_ORIGIN_MODE);
@@ -1886,6 +1905,9 @@ public final class TerminalEmulator {
             case '$':
                 continueSequence(ESC_CSI_QUESTIONMARK_ARG_DOLLAR);
                 return;
+            case 'u': // Kitty keyboard protocol: "${CSI}?u" queries the current flags.
+                mSession.write("\033[?" + mKittyKeyboardFlags + "u");
+                break;
             default:
                 parseArg(b);
         }
@@ -2072,10 +2094,76 @@ public final class TerminalEmulator {
                 // (2) enables this feature for keys including the exceptions listed.
                 Logger.logError(mClient, LOG_TAG, "(ignored) CSI > MODIFY RESOURCE: " + getArg0(-1) + " to " + getArg1(-1));
                 break;
+            case 'u': // Kitty keyboard protocol: "${CSI}>${flags}u" pushes the current flags and sets new ones.
+                pushKittyKeyboardFlags();
+                break;
             default:
                 parseArg(b);
                 break;
         }
+    }
+
+    /** Process byte while in the {@link #ESC_CSI_EQUALS} escape state, see {@link #setKittyKeyboardFlags()}. */
+    private void doCsiEquals(int b) {
+        if (b >= '0' && b <= '9' || b == ';' || b == ':') {
+            parseArg(b);
+        } else if (b == 'u') {
+            setKittyKeyboardFlags();
+        } else {
+            unknownSequence(b);
+        }
+    }
+
+    /** Process byte while in the {@link #ESC_CSI_LESS_THAN} escape state, see {@link #popKittyKeyboardFlags()}. */
+    private void doCsiLessThan(int b) {
+        if (b >= '0' && b <= '9' || b == ';' || b == ':') {
+            parseArg(b);
+        } else if (b == 'u') {
+            popKittyKeyboardFlags();
+        } else {
+            unknownSequence(b);
+        }
+    }
+
+    /** `${CSI}>${flags}u` - push the current kitty keyboard flags and apply a new set. */
+    private void pushKittyKeyboardFlags() {
+        final int flags = Math.max(0, getArg(0, 0, false)) & KITTY_KEYBOARD_FLAGS_MASK;
+        if (mKittyKeyboardStackSize < mKittyKeyboardStack.length) {
+            mKittyKeyboardStack[mKittyKeyboardStackSize++] = mKittyKeyboardFlags;
+        } else {
+            // Stack full: drop the oldest entry so the most recent state can still be restored.
+            System.arraycopy(mKittyKeyboardStack, 1, mKittyKeyboardStack, 0, mKittyKeyboardStack.length - 1);
+            mKittyKeyboardStack[mKittyKeyboardStack.length - 1] = mKittyKeyboardFlags;
+        }
+        mKittyKeyboardFlags = flags;
+        finishSequence();
+    }
+
+    /** `${CSI}=${flags};${mode}u` - set, add or remove kitty keyboard flags. */
+    private void setKittyKeyboardFlags() {
+        final int flags = Math.max(0, getArg(0, 0, false)) & KITTY_KEYBOARD_FLAGS_MASK;
+        final int mode = getArg(1, 1, false);
+        switch (mode) {
+            case 2: // Add the given flags.
+                mKittyKeyboardFlags |= flags;
+                break;
+            case 3: // Remove the given flags.
+                mKittyKeyboardFlags &= ~flags;
+                break;
+            default: // Replace the current flags.
+                mKittyKeyboardFlags = flags;
+                break;
+        }
+        finishSequence();
+    }
+
+    /** `${CSI}<${count}u` - pop the given number of kitty keyboard flag sets, one by default. */
+    private void popKittyKeyboardFlags() {
+        int count = Math.max(1, getArg(0, 1, false));
+        while (count-- > 0 && mKittyKeyboardStackSize > 0) {
+            mKittyKeyboardFlags = mKittyKeyboardStack[--mKittyKeyboardStackSize];
+        }
+        finishSequence();
     }
 
     private void startEscapeSequence() {
@@ -2223,6 +2311,7 @@ public final class TerminalEmulator {
         state.mSavedEffect = mEffect;
         state.mSavedForeColor = mForeColor;
         state.mSavedBackColor = mBackColor;
+        state.mSavedUnderlineColor = mUnderlineColor;
         state.mSavedDecFlags = mCurrentDecSetFlags;
         state.mUseLineDrawingG0 = mUseLineDrawingG0;
         state.mUseLineDrawingG1 = mUseLineDrawingG1;
@@ -2236,6 +2325,8 @@ public final class TerminalEmulator {
         mEffect = state.mSavedEffect;
         mForeColor = state.mSavedForeColor;
         mBackColor = state.mSavedBackColor;
+        mUnderlineColor = state.mSavedUnderlineColor;
+        mScreen.setCurrentUnderlineColor(mUnderlineColor);
         int mask = (DECSET_BIT_AUTOWRAP | DECSET_BIT_ORIGIN_MODE);
         mCurrentDecSetFlags = (mCurrentDecSetFlags & ~mask) | (state.mSavedDecFlags & mask);
         mUseLineDrawingG0 = state.mUseLineDrawingG0;
@@ -2421,9 +2512,11 @@ public final class TerminalEmulator {
             case '>': // "Esc [ >" -- start of a private parameter byte
                 continueSequence(ESC_CSI_BIGGERTHAN);
                 break;
-            case '<': // "Esc [ <" -- start of a private parameter byte
-            case '=': // "Esc [ =" -- start of a private parameter byte
-                continueSequence(ESC_CSI_UNSUPPORTED_PARAMETER_BYTE);
+            case '=': // "Esc [ =" -- kitty keyboard protocol set flags command.
+                continueSequence(ESC_CSI_EQUALS);
+                break;
+            case '<': // "Esc [ <" -- kitty keyboard protocol pop flags command.
+                continueSequence(ESC_CSI_LESS_THAN);
                 break;
             case '`': // Horizontal position absolute (HPA - http://www.vt100.net/docs/vt510-rm/HPA).
                 setCursorColRespectingOriginMode(getArg0(1) - 1);
@@ -2469,6 +2562,8 @@ public final class TerminalEmulator {
                 break;
             case 'm': // Esc [ Pn m - character attributes. (can have up to 16 numerical arguments)
                 selectGraphicRendition();
+                // Cells written from now on need the underline color, which does not fit in the style bits.
+                mScreen.setCurrentUnderlineColor(mUnderlineColor);
                 break;
             case 'n': // Esc [ Pn n - ECMA-48 Status Report Commands
                 // sendDeviceAttributes()
@@ -2592,6 +2687,7 @@ public final class TerminalEmulator {
             if (code == 0) { // reset
                 mForeColor = TextStyle.COLOR_INDEX_FOREGROUND;
                 mBackColor = TextStyle.COLOR_INDEX_BACKGROUND;
+                mUnderlineColor = TextStyle.COLOR_INDEX_FOREGROUND;
                 mEffect = 0;
             } else if (code == 1) {
                 mEffect |= TextStyle.CHARACTER_ATTRIBUTE_BOLD;
@@ -2603,15 +2699,20 @@ public final class TerminalEmulator {
                 if (i + 1 <= mArgIndex && ((mArgsSubParamsBitSet & (1 << (i + 1))) != 0)) {
                     // Sub parameter, see https://sw.kovidgoyal.net/kitty/underlines/
                     i++;
-                    if (mArgs[i] == 0) {
+                    int underlineStyle = mArgs[i];
+                    if (underlineStyle <= 0) {
                         // No underline.
-                        mEffect &= ~TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE;
+                        mEffect &= ~(TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE | TextStyle.UNDERLINE_STYLE_MASK);
                     } else {
                         // Different variations of underlines: https://sw.kovidgoyal.net/kitty/underlines/
-                        mEffect |= TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE;
+                        mEffect = (mEffect & ~TextStyle.UNDERLINE_STYLE_MASK)
+                            | TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE
+                            | TextStyle.encodeUnderlineStyle(underlineStyle);
                     }
                 } else {
-                    mEffect |= TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE;
+                    mEffect = (mEffect & ~TextStyle.UNDERLINE_STYLE_MASK)
+                        | TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE
+                        | TextStyle.encodeUnderlineStyle(TextStyle.UNDERLINE_STYLE_SINGLE);
                 }
             } else if (code == 5) {
                 mEffect |= TextStyle.CHARACTER_ATTRIBUTE_BLINK;
@@ -2630,7 +2731,7 @@ public final class TerminalEmulator {
             } else if (code == 23) { // not italic, but rarely used as such; clears standout with TERM=screen
                 mEffect &= ~TextStyle.CHARACTER_ATTRIBUTE_ITALIC;
             } else if (code == 24) { // underline: none
-                mEffect &= ~TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE;
+                mEffect &= ~(TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE | TextStyle.UNDERLINE_STYLE_MASK);
             } else if (code == 25) { // blink: none
                 mEffect &= ~TextStyle.CHARACTER_ATTRIBUTE_BLINK;
             } else if (code == 27) { // image: positive
@@ -3147,6 +3248,11 @@ public final class TerminalEmulator {
         finishSequence();
     }
 
+    /** The kitty keyboard protocol flags requested by the running application, 0 when disabled. */
+    public int getKittyKeyboardFlags() {
+        return mKittyKeyboardFlags;
+    }
+
     private void blockClear(int sx, int sy, int w) {
         blockClear(sx, sy, w, 1);
     }
@@ -3419,8 +3525,10 @@ public final class TerminalEmulator {
     private void emitCodePoint(int codePoint) {
         mLastEmittedCodePoint = codePoint;
 
-        // Unicode placeholder cells are drawn as images and are not text.
-        if (mTerminalKitty.handlePlaceholderCodePoint(codePoint, getStyle())) {
+        // Unicode placeholder cells are drawn as images and are not text. Only encode the current
+        // style when a placeholder can actually be consumed, so normal text output stays cheap.
+        if (mTerminalKitty.mayConsumePlaceholder(codePoint)
+            && mTerminalKitty.handlePlaceholderCodePoint(codePoint, getStyle())) {
             return;
         }
 
@@ -3634,6 +3742,11 @@ public final class TerminalEmulator {
         mAboutToAutoWrap = false;
         mForeColor = mSavedStateMain.mSavedForeColor = mSavedStateAlt.mSavedForeColor = TextStyle.COLOR_INDEX_FOREGROUND;
         mBackColor = mSavedStateMain.mSavedBackColor = mSavedStateAlt.mSavedBackColor = TextStyle.COLOR_INDEX_BACKGROUND;
+        mEffect = 0;
+        mUnderlineColor = TextStyle.COLOR_INDEX_FOREGROUND;
+        mScreen.setCurrentUnderlineColor(TextStyle.COLOR_INDEX_FOREGROUND);
+        mKittyKeyboardFlags = 0;
+        mKittyKeyboardStackSize = 0;
         setDefaultTabStops();
 
         mUseLineDrawingG0 = mUseLineDrawingG1 = false;
@@ -3641,6 +3754,7 @@ public final class TerminalEmulator {
 
         mSavedStateMain.mSavedCursorRow = mSavedStateMain.mSavedCursorCol = mSavedStateMain.mSavedEffect = mSavedStateMain.mSavedDecFlags = 0;
         mSavedStateAlt.mSavedCursorRow = mSavedStateAlt.mSavedCursorCol = mSavedStateAlt.mSavedEffect = mSavedStateAlt.mSavedDecFlags = 0;
+        mSavedStateMain.mSavedUnderlineColor = mSavedStateAlt.mSavedUnderlineColor = TextStyle.COLOR_INDEX_FOREGROUND;
         mCurrentDecSetFlags = 0;
         // Initial wrap-around is not accurate but makes terminal more useful, especially on a small screen:
         setDecsetinternalBit(DECSET_BIT_AUTOWRAP, true);
@@ -3695,7 +3809,7 @@ public final class TerminalEmulator {
     static final class SavedScreenState {
         /** Saved state of the cursor position, Used to implement the save/restore cursor position escape sequences. */
         int mSavedCursorRow, mSavedCursorCol;
-        int mSavedEffect, mSavedForeColor, mSavedBackColor;
+        int mSavedEffect, mSavedForeColor, mSavedBackColor, mSavedUnderlineColor;
         int mSavedDecFlags;
         boolean mUseLineDrawingG0, mUseLineDrawingG1, mUseLineDrawingUsesG0 = true;
     }

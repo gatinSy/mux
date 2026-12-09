@@ -14,6 +14,9 @@ public final class TerminalColors {
      */
     public final int[] mCurrentColors = new int[TextStyle.NUM_INDEXED_COLORS];
 
+    /** Whether OSC 12 set a cursor color on this instance instead of using the scheme default. */
+    private boolean mCursorColorConfigured;
+
     /** Create a new instance with default colors from the theme. */
     public TerminalColors() {
         reset();
@@ -22,11 +25,13 @@ public final class TerminalColors {
     /** Reset a particular indexed color with the default color from the color theme. */
     public void reset(int index) {
         mCurrentColors[index] = COLOR_SCHEME.mDefaultColors[index];
+        if (index == TextStyle.COLOR_INDEX_CURSOR) mCursorColorConfigured = false;
     }
 
     /** Reset all indexed colors with the default color from the color theme. */
     public void reset() {
         System.arraycopy(COLOR_SCHEME.mDefaultColors, 0, mCurrentColors, 0, TextStyle.NUM_INDEXED_COLORS);
+        mCursorColorConfigured = false;
     }
 
     /**
@@ -82,7 +87,23 @@ public final class TerminalColors {
     /** Try parse a color from a text parameter and into a specified index. */
     public void tryParseColor(int intoIndex, String textParameter) {
         int c = parse(textParameter);
-        if (c != 0) mCurrentColors[intoIndex] = c;
+        if (c != 0) {
+            mCurrentColors[intoIndex] = c;
+            if (intoIndex == TextStyle.COLOR_INDEX_CURSOR) mCursorColorConfigured = true;
+        }
+    }
+
+    /**
+     * The cursor color for custom cursor drawing. Uses the cursor color from the theme or OSC 12
+     * when one was configured, and white otherwise, so the smooth cursor is always visible on the
+     * dark terminal backgrounds this app uses by default.
+     *
+     * @return A fully opaque ARGB color.
+     */
+    public int getCursorColorOrDefaultWhite() {
+        if (mCursorColorConfigured || COLOR_SCHEME.mCursorColorConfigured)
+            return mCurrentColors[TextStyle.COLOR_INDEX_CURSOR] | 0xff000000;
+        return 0xffffffff;
     }
 
     /**

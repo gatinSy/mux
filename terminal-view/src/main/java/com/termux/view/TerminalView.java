@@ -7,7 +7,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
@@ -90,7 +89,6 @@ public final class TerminalView extends View {
     private static final float SMOOTH_CURSOR_TRAIL_SIZE = 0.7f;
     private static final float SMOOTH_CURSOR_SNAP_DISTANCE_PX = 0.5f;
     private static final long SMOOTH_CURSOR_PULSE_FRAME_MILLIS = 33;
-    private static final int SMOOTH_CURSOR_COLOR = Color.WHITE;
 
     private boolean mSmoothCursorEnabled;
     private int mSmoothCursorOpacity = 100;
@@ -107,6 +105,7 @@ public final class TerminalView extends View {
     private final Paint mSmoothCursorGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF mSmoothCursorBounds = new RectF();
     private final Rect mSmoothCursorDirtyRect = new Rect();
+    private final Rect mSmoothCursorCurrentRect = new Rect();
     private final Rect mSmoothCursorOldDirtyRect = new Rect();
 
     private boolean mSmoothCursorTargetValid;
@@ -115,6 +114,9 @@ public final class TerminalView extends View {
     private int mSmoothCursorLastCol = -1;
     private int mSmoothCursorLastStyle = -1;
     private float mSmoothCursorLastTopRowFloat = Float.NaN;
+    private float mSmoothCursorLastFontWidth = Float.NaN;
+    private int mSmoothCursorLastFontSpacing = -1;
+    private int mSmoothCursorLastFontSpacingAndAscent = -1;
     private long mSmoothCursorLastFrameNanos;
     private float mSmoothCursorBlinkPhase;
     private float mSmoothCursorVisibility = 1.f;
@@ -123,6 +125,7 @@ public final class TerminalView extends View {
     private boolean mSmoothCursorSnapNext;
     private RadialGradient mSmoothCursorGlowGradient;
     private float mSmoothCursorGlowGradientRadius;
+    private int mSmoothCursorGlowGradientColor;
 
     private final Choreographer.FrameCallback mSmoothCursorFrameCallback = this::onSmoothCursorFrame;
 
@@ -190,6 +193,12 @@ public final class TerminalView extends View {
     private String[] mAutoFillHints = new String[0];
 
     private final boolean mAccessibilityEnabled;
+
+    /** Last key reported with the kitty keyboard protocol, so the release event can be reported too. */
+    private int mKittyLastKeyCode = -1;
+    private int mKittyLastKeyCodePoint;
+    private int mKittyLastKeyModifiers;
+    private boolean mKittyLastKeyReported;
 
     /** The {@link KeyEvent} is generated from a virtual keyboard, like manually with the {@link KeyEvent#KeyEvent(int, int)} constructor. */
     public final static int KEY_EVENT_SOURCE_VIRTUAL_KEYBOARD = KeyCharacterMap.VIRTUAL_KEYBOARD; // -1
@@ -423,6 +432,8 @@ public final class TerminalView extends View {
         mTermSession = session;
         mEmulator = null;
         mCombiningAccent = 0;
+        mKittyLastKeyReported = false;
+        mKittyLastKeyCode = -1;
 
         // The emulator's cached value will be read in `updateSize()` when emulator is set.
         setTopRow(0, false);
@@ -659,7 +670,9 @@ public final class TerminalView extends View {
     public void setTextSize(int textSize) {
         mRenderer = new TerminalRenderer(textSize, mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface,
             mRenderer == null ? null : mRenderer.mItalicTypeface);
+        resetSmoothCursorTarget();
         updateSize();
+        invalidate();
     }
 
     public void setTypeface(Typeface newTypeface) {
@@ -669,6 +682,7 @@ public final class TerminalView extends View {
     /** Set the normal typeface and an optional separate italic typeface. */
     public void setTypeface(Typeface newTypeface, @Nullable Typeface newItalicTypeface) {
         mRenderer = new TerminalRenderer(mRenderer.mTextSize, newTypeface, newItalicTypeface);
+        resetSmoothCursorTarget();
         updateSize();
         invalidate();
     }
@@ -987,12 +1001,78 @@ public final class TerminalView extends View {
                 if (combinedChar > 0) result = combinedChar;
                 mCombiningAccent = 0;
             }
-            inputCodePoint(event.getDeviceId(), result, controlDown, leftAltDown);
+            if (!sendKittyKeyEvent(keyCode, getKittyCodePoint(event, result, effectiveMetaState, shiftDown),
+                controlDown, leftAltDown, shiftDown, event.getRepeatCount() > 0 ? 2 : 1)) {
+                inputCodePoint(event.getDeviceId(), result, controlDown, leftAltDown);
+            }
         }
 
         if (mCombiningAccent != oldCombiningAccent) invalidate();
 
         return true;
+    }
+
+    /**
+     * The kitty keyboard protocol reports the base key code point, with shift only encoded in the
+     * modifier bits. So shift+a is reported as {@code 97;2u} instead of {@code 65;2u}.
+     */
+    private int getKittyCodePoint(KeyEvent event, int codePoint, int effectiveMetaState, boolean shiftDown) {
+        if (!shiftDown) return codePoint;
+        final int unshifted = event.getUnicodeChar(effectiveMetaState
+            & ~(KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON | KeyEvent.META_SHIFT_RIGHT_ON));
+        if (unshifted <= 0 || (unshifted & KeyCharacterMap.COMBINING_ACCENT) != 0) return codePoint;
+        return unshifted;
+    }
+
+    /**
+     * Report a key with the kitty keyboard protocol when the running application asked for it.
+     * <p>
+     * The disambiguate flag (1) only reports modified keys, while the report all keys flag (8)
+     * reports every key as an escape code. The event type is only added when the application also
+     * requested event types (flag 2), so a plain {@code CSI codepoint;modifiers u} is sent otherwise.
+     *
+     * @param eventType 1 for press, 2 for repeat, 3 for release.
+     * @return Whether the key was reported and must not be sent through the legacy path.
+     */
+    private boolean sendKittyKeyEvent(int keyCode, int codePoint, boolean controlDown, boolean altDown,
+                                      boolean shiftDown, int eventType) {
+        if (mEmulator == null || mTermSession == null || codePoint <= 0) return false;
+        // Fn shortcuts on the extra keys toolbar are consumed by the client, not sent to the shell.
+        if (mClient.readFnKey()) return false;
+
+        final int flags = mEmulator.getKittyKeyboardFlags();
+        if (flags == 0) return false;
+
+        int modifiers = 1; // The kitty protocol encodes "no modifiers" as 1.
+        if (shiftDown) modifiers += 1;
+        if (altDown) modifiers += 2;
+        if (controlDown) modifiers += 4;
+
+        final boolean reportAllKeys = (flags & 8) != 0;
+        final boolean disambiguate = (flags & 1) != 0;
+        // Shift alone still produces normal text, only control or alt make a key ambiguous.
+        final boolean ambiguous = ((modifiers - 1) & ~1) != 0 || codePoint < 32;
+        if (!reportAllKeys && !(disambiguate && ambiguous)) return false;
+
+        final StringBuilder sequence = new StringBuilder("\033[").append(codePoint).append(';').append(modifiers);
+        if ((flags & 2) != 0) sequence.append(':').append(eventType);
+        sequence.append('u');
+        mTermSession.write(sequence.toString());
+
+        mKittyLastKeyCode = keyCode;
+        mKittyLastKeyCodePoint = codePoint;
+        mKittyLastKeyModifiers = modifiers;
+        mKittyLastKeyReported = true;
+        return true;
+    }
+
+    /** Report a key release if the press was reported and the application asked for event types. */
+    private void sendKittyKeyRelease(int keyCode) {
+        if (!mKittyLastKeyReported || keyCode != mKittyLastKeyCode) return;
+        mKittyLastKeyReported = false;
+        if (mEmulator == null || mTermSession == null) return;
+        if ((mEmulator.getKittyKeyboardFlags() & 2) == 0) return;
+        mTermSession.write("\033[" + mKittyLastKeyCodePoint + ";" + mKittyLastKeyModifiers + ":3u");
     }
 
     public void inputCodePoint(int eventSource, int codePoint, boolean controlDownFromEvent, boolean leftAltDownFromEvent) {
@@ -1112,6 +1192,8 @@ public final class TerminalView extends View {
         // to exit the activity.
         if (mEmulator == null && keyCode != KeyEvent.KEYCODE_BACK) return true;
 
+        sendKittyKeyRelease(keyCode);
+
         if (mClient.onKeyUp(keyCode, event)) {
             invalidate();
             return true;
@@ -1148,7 +1230,7 @@ public final class TerminalView extends View {
             mClient.onEmulatorSet();
 
             // A resize or session switch is an extreme change, so place the cursor directly.
-            mSmoothCursorSnapNext = true;
+            resetSmoothCursorTarget();
             mScrollRemainder = 0f;
             if (mEmulator != null)
                 mLastAlternateBufferActive = mEmulator.isAlternateBufferActive();
@@ -1400,6 +1482,24 @@ public final class TerminalView extends View {
 
 
 
+    /**
+     * Forget the cached cursor cell and force the next draw to jump to the current emulator
+     * position. Used when the grid geometry changed, since an interrupted animation would
+     * otherwise stay frozen between two cells.
+     */
+    private void resetSmoothCursorTarget() {
+        mSmoothCursorTargetValid = false;
+        mSmoothCursorMoving = false;
+        mSmoothCursorSnapNext = true;
+        mSmoothCursorLastRow = -1;
+        mSmoothCursorLastCol = -1;
+        mSmoothCursorLastStyle = -1;
+        mSmoothCursorLastTopRowFloat = Float.NaN;
+        mSmoothCursorLastFontWidth = Float.NaN;
+        mSmoothCursorLastFontSpacing = -1;
+        mSmoothCursorLastFontSpacingAndAscent = -1;
+    }
+
     /** Enable or disable the animated smooth cursor. */
     public void setSmoothCursorEnabled(boolean enabled) {
         if (mSmoothCursorEnabled == enabled) return;
@@ -1412,6 +1512,9 @@ public final class TerminalView extends View {
         mSmoothCursorLastCol = -1;
         mSmoothCursorLastStyle = -1;
         mSmoothCursorLastTopRowFloat = Float.NaN;
+        mSmoothCursorDirtyRect.setEmpty();
+        mSmoothCursorCurrentRect.setEmpty();
+        mSmoothCursorOldDirtyRect.setEmpty();
 
         if (!enabled) {
             stopSmoothCursorFrame();
@@ -1485,19 +1588,27 @@ public final class TerminalView extends View {
 
         if (!mEmulator.isCursorEnabled()) {
             // Keep the last visible position so the cursor animates from it when a TUI shows the
-            // cursor again instead of jumping to the new position. Show it solid on return.
+            // cursor again instead of jumping to the new position. Show it solid on return. A
+            // redraw can hide the cursor while it is still moving (a resize makes the shell hide it
+            // and redraw), which would freeze it between two cells, so force a snap next time it
+            // becomes visible again.
             mSmoothCursorMoving = false;
             mSmoothCursorBlinkPhase = 0.f;
             mSmoothCursorVisibility = 1.f;
+            mSmoothCursorSnapNext = true;
             return false;
         }
 
         final int row = mEmulator.getCursorRow();
         final int col = mEmulator.getCursorCol();
         final int style = mEmulator.getCursorStyle();
-        if (mSmoothCursorTargetValid && row == mSmoothCursorLastRow && col == mSmoothCursorLastCol
+        if (mSmoothCursorTargetValid && !mSmoothCursorSnapNext
+            && row == mSmoothCursorLastRow && col == mSmoothCursorLastCol
             && style == mSmoothCursorLastStyle
-            && mTopRow == mSmoothCursorLastTopRowFloat) {
+            && mTopRow == mSmoothCursorLastTopRowFloat
+            && mRenderer.mFontWidth == mSmoothCursorLastFontWidth
+            && mRenderer.mFontLineSpacing == mSmoothCursorLastFontSpacing
+            && mRenderer.mFontLineSpacingAndAscent == mSmoothCursorLastFontSpacingAndAscent) {
             return false;
         }
 
@@ -1524,6 +1635,9 @@ public final class TerminalView extends View {
         mSmoothCursorLastCol = col;
         mSmoothCursorLastStyle = style;
         mSmoothCursorLastTopRowFloat = mTopRow;
+        mSmoothCursorLastFontWidth = mRenderer.mFontWidth;
+        mSmoothCursorLastFontSpacing = mRenderer.mFontLineSpacing;
+        mSmoothCursorLastFontSpacingAndAscent = mRenderer.mFontLineSpacingAndAscent;
         mSmoothCursorTargetValid = true;
         mSmoothCursorBlinkPhase = 0.f;
         mSmoothCursorVisibility = 1.f;
@@ -1584,10 +1698,11 @@ public final class TerminalView extends View {
         if (!mSmoothCursorEnabled || !isAttachedToWindow() || mSmoothCursorPaused || !isShown()) return;
         if (mEmulator == null || !mEmulator.isCursorEnabled()) {
             mSmoothCursorMoving = false;
+            mSmoothCursorSnapNext = true;
             return;
         }
 
-        float deltaSeconds = mSmoothCursorLastFrameNanos == 0L ? 0.f
+        float deltaSeconds = mSmoothCursorLastFrameNanos == 0L ? 1.f / 60.f
             : (frameTimeNanos - mSmoothCursorLastFrameNanos) / 1_000_000_000.f;
         mSmoothCursorLastFrameNanos = frameTimeNanos;
         deltaSeconds = Math.min(0.05f, Math.max(0.f, deltaSeconds));
@@ -1667,23 +1782,27 @@ public final class TerminalView extends View {
         if (!mSmoothCursorTargetValid) return;
 
         updateSmoothCursorBounds();
-        mSmoothCursorDirtyRect.set(
+        mSmoothCursorCurrentRect.set(
             (int) Math.floor(mSmoothCursorBounds.left) - 2,
             (int) Math.floor(mSmoothCursorBounds.top) - 2,
             (int) Math.ceil(mSmoothCursorBounds.right) + 2,
             (int) Math.ceil(mSmoothCursorBounds.bottom) + 2);
 
         if (mSmoothCursorGlowEnabled && mSmoothCursorGlowRadius > 0.f) {
-            float glowRadius = mSmoothCursorGlowRadius * 1.15f;
-            mSmoothCursorDirtyRect.union(
-                (int) Math.floor(mSmoothCursorBounds.centerX() - glowRadius),
-                (int) Math.floor(mSmoothCursorBounds.centerY() - glowRadius),
-                (int) Math.ceil(mSmoothCursorBounds.centerX() + glowRadius),
-                (int) Math.ceil(mSmoothCursorBounds.centerY() + glowRadius));
+            float glowExtent = getSmoothCursorGlowExtent();
+            mSmoothCursorCurrentRect.union(
+                (int) Math.floor(mSmoothCursorBounds.centerX() - glowExtent),
+                (int) Math.floor(mSmoothCursorBounds.centerY() - glowExtent),
+                (int) Math.ceil(mSmoothCursorBounds.centerX() + glowExtent),
+                (int) Math.ceil(mSmoothCursorBounds.centerY() + glowExtent));
         }
 
+        // Erase the previously drawn cursor and draw the new one. Only the two most recent
+        // rectangles are invalidated; keeping their union as the previous rectangle made the dirty
+        // area grow for the whole session, so every frame eventually repainted a large screen area.
+        mSmoothCursorDirtyRect.set(mSmoothCursorCurrentRect);
         mSmoothCursorDirtyRect.union(mSmoothCursorOldDirtyRect);
-        mSmoothCursorOldDirtyRect.set(mSmoothCursorDirtyRect);
+        mSmoothCursorOldDirtyRect.set(mSmoothCursorCurrentRect);
         invalidate(mSmoothCursorDirtyRect);
     }
 
@@ -1710,8 +1829,10 @@ public final class TerminalView extends View {
         updateSmoothCursorBounds();
         if (mSmoothCursorBounds.bottom < 0f || mSmoothCursorBounds.top > getHeight()) return;
 
+        final int cursorRgb = mEmulator.mColors.getCursorColorOrDefaultWhite() & 0x00ffffff;
         int visibilityAlpha = Math.round(255.f * mSmoothCursorVisibility);
-        if (mSmoothCursorGlowEnabled && mSmoothCursorGlowRadius > 0.f) drawSmoothCursorGlow(canvas, visibilityAlpha);
+        if (mSmoothCursorGlowEnabled && mSmoothCursorGlowRadius > 0.f)
+            drawSmoothCursorGlow(canvas, visibilityAlpha, cursorRgb);
 
         mSmoothCursorPath.reset();
         mSmoothCursorPath.moveTo(mSmoothCursorCorners[0], mSmoothCursorCorners[1]);
@@ -1721,7 +1842,7 @@ public final class TerminalView extends View {
         mSmoothCursorPath.close();
 
         int bodyAlpha = Math.round(visibilityAlpha * (mSmoothCursorOpacity / 100.f));
-        mSmoothCursorPaint.setColor((bodyAlpha << 24) | 0x00ffffff);
+        mSmoothCursorPaint.setColor((bodyAlpha << 24) | cursorRgb);
         canvas.drawPath(mSmoothCursorPath, mSmoothCursorPaint);
 
         float effectiveOpacity = mSmoothCursorVisibility * (mSmoothCursorOpacity / 100.f);
@@ -1731,8 +1852,8 @@ public final class TerminalView extends View {
         }
     }
 
-    private void drawSmoothCursorGlow(Canvas canvas, int cursorAlpha) {
-        ensureSmoothCursorGlowGradient();
+    private void drawSmoothCursorGlow(Canvas canvas, int cursorAlpha, int cursorRgb) {
+        ensureSmoothCursorGlowGradient(cursorRgb);
 
         float wave = 0.5f;
         if (mSmoothCursorGlowPulse) {
@@ -1742,7 +1863,7 @@ public final class TerminalView extends View {
 
         float radiusScale = mSmoothCursorGlowPulse ? 0.9f + 0.2f * wave : 1.f;
         float intensityScale = mSmoothCursorGlowPulse ? 0.75f + 0.25f * wave : 1.f;
-        int alpha = Math.round(200.f * (mSmoothCursorGlowIntensity / 100.f) * intensityScale
+        int alpha = Math.round(150.f * (mSmoothCursorGlowIntensity / 100.f) * intensityScale
             * (cursorAlpha / 255.f));
 
         if (alpha <= 0) return;
@@ -1753,21 +1874,37 @@ public final class TerminalView extends View {
         // blur samples it as terminal content and not as stray color in the padding strip.
         canvas.clipRect(0, 0, getWidth(), getHeight() - getPaddingBottom());
         canvas.translate(mSmoothCursorBounds.centerX(), mSmoothCursorBounds.centerY());
-        if (radiusScale != 1.f) canvas.scale(radiusScale, radiusScale);
-        canvas.drawCircle(0.f, 0.f, mSmoothCursorGlowRadius, mSmoothCursorGlowPaint);
+        // Stretch the radial gradient over the cursor shape plus the glow radius, so the halo spreads
+        // along the whole bar, underline or block instead of only glowing at its center point.
+        float radius = mSmoothCursorGlowRadius;
+        float scaleX = (mSmoothCursorBounds.width() * 0.5f + radius) / radius * radiusScale;
+        float scaleY = (mSmoothCursorBounds.height() * 0.5f + radius) / radius * radiusScale;
+        canvas.scale(scaleX, scaleY);
+        canvas.drawCircle(0.f, 0.f, radius, mSmoothCursorGlowPaint);
         canvas.restore();
     }
 
-    private void ensureSmoothCursorGlowGradient() {
+    /** Distance from the cursor center that the glow can reach, including the pulse scale. */
+    private float getSmoothCursorGlowExtent() {
+        float halfSize = Math.max(mSmoothCursorBounds.width(), mSmoothCursorBounds.height()) * 0.5f;
+        return (halfSize + Math.max(0.f, mSmoothCursorGlowRadius)) * 1.15f;
+    }
+
+    private void ensureSmoothCursorGlowGradient(int cursorRgb) {
         if (mSmoothCursorGlowGradient != null
-            && mSmoothCursorGlowGradientRadius == mSmoothCursorGlowRadius) {
+            && mSmoothCursorGlowGradientRadius == mSmoothCursorGlowRadius
+            && mSmoothCursorGlowGradientColor == cursorRgb) {
             return;
         }
 
-        int transparent = SMOOTH_CURSOR_COLOR & 0x00ffffff;
+        int opaque = 0xff000000 | cursorRgb;
+        // Fade most of the alpha before the outer edge so the halo stays close to the cursor
+        // instead of washing the surrounding cells.
+        int middle = (0x59 << 24) | cursorRgb;
         mSmoothCursorGlowGradient = new RadialGradient(0.f, 0.f, mSmoothCursorGlowRadius,
-            new int[]{SMOOTH_CURSOR_COLOR, transparent}, new float[]{0.f, 1.f}, Shader.TileMode.CLAMP);
+            new int[]{opaque, middle, cursorRgb}, new float[]{0.f, 0.5f, 1.f}, Shader.TileMode.CLAMP);
         mSmoothCursorGlowGradientRadius = mSmoothCursorGlowRadius;
+        mSmoothCursorGlowGradientColor = cursorRgb;
         mSmoothCursorGlowPaint.setShader(mSmoothCursorGlowGradient);
     }
 

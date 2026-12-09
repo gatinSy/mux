@@ -154,10 +154,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     /** Panel blur radius, kept small so the live blur stays cheap and the text remains legible. */
     private static final int BLUR_PANEL_RADIUS_DP = 10;
-    /** Panel tint alpha, about 40 percent of the terminal surface color. */
-    private static final int BLUR_PANEL_TINT_ALPHA = 0x66;
-    /** Panel border alpha, kept subtle. */
-    private static final int BLUR_PANEL_BORDER_ALPHA = 0x22;
+    /** Panel tint alpha, strong enough to hide the blurred detail without looking milky. */
+    private static final int BLUR_PANEL_TINT_ALPHA = 0xB3;
+    /** Upper bound for the cursor glow radius in dp, so the halo stays near the cursor. */
+    private static final int CURSOR_GLOW_MAX_RADIUS_DP = 48;
 
     /** Applies appearance preference changes made by the settings screen while this activity is alive. */
     private final SharedPreferences.OnSharedPreferenceChangeListener mPreferencesListener = (preferences, key) -> {
@@ -176,7 +176,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 break;
             case TERMUX_APP.KEY_CURSOR_SMOOTH_ENABLED:
             case TERMUX_APP.KEY_CURSOR_OPACITY:
-            case TERMUX_APP.KEY_CURSOR_BLINK_RATE:
             case TERMUX_APP.KEY_CURSOR_GLOW_ENABLED:
             case TERMUX_APP.KEY_CURSOR_GLOW_INTENSITY:
             case TERMUX_APP.KEY_CURSOR_GLOW_RADIUS:
@@ -995,18 +994,19 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         ((ViewGroup) decor).addView(mWallpaperView, 0, mWallpaperView.getLayoutParams());
     }
 
-    /** Keep the wallpaper layer at the full screen size, ignoring IME and other insets. */
+    /** Keep the wallpaper layer covering the decor view at all times. */
     private void updateWallpaperViewLayout() {
         if (mWallpaperView == null) return;
 
-        Point frame = getWallpaperFrame();
         ViewGroup.LayoutParams params = mWallpaperView.getLayoutParams();
         if (params == null) {
-            params = new FrameLayout.LayoutParams(frame.x, frame.y);
+            params = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
             mWallpaperView.setLayoutParams(params);
-        } else if (params.width != frame.x || params.height != frame.y) {
-            params.width = frame.x;
-            params.height = frame.y;
+        } else if (params.width != FrameLayout.LayoutParams.MATCH_PARENT
+            || params.height != FrameLayout.LayoutParams.MATCH_PARENT) {
+            params.width = FrameLayout.LayoutParams.MATCH_PARENT;
+            params.height = FrameLayout.LayoutParams.MATCH_PARENT;
             mWallpaperView.setLayoutParams(params);
         }
     }
@@ -1035,6 +1035,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         DrawerLayout drawer = getDrawer();
         if (drawer != null) {
+            // The drawer panel already has its own translucent tint. The default dark scrim would
+            // add a second, differently colored layer over the terminal and leave a hard vertical
+            // edge where the drawer ends.
+            drawer.setScrimColor(Color.TRANSPARENT);
+            // A flat panel looks cleaner and avoids the elevation shadow along the drawer edge.
+            drawer.setDrawerElevation(0f);
             drawer.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
                 @Override
                 public void onDrawerStateChanged(int newState) {
@@ -1061,15 +1067,14 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         boolean smooth = mPreferences.isSmoothCursorEnabled();
 
-        int blinkRate = mPreferences.getCursorBlinkRate(-1);
-        if (blinkRate < 0) blinkRate = mProperties.getTerminalCursorBlinkRate();
-        blinkRate = Math.max(0, blinkRate);
+        int blinkRate = Math.max(0, mProperties.getTerminalCursorBlinkRate());
+        int glowRadiusDp = Math.min(CURSOR_GLOW_MAX_RADIUS_DP, mPreferences.getCursorGlowRadius());
 
         mTerminalView.setSmoothCursorOpacity(mPreferences.getCursorOpacity());
         mTerminalView.setSmoothCursorBlinkRate(blinkRate);
         mTerminalView.setSmoothCursorGlowEnabled(mPreferences.isCursorGlowEnabled());
         mTerminalView.setSmoothCursorGlowIntensity(mPreferences.getCursorGlowIntensity());
-        mTerminalView.setSmoothCursorGlowRadius(dpToPx(mPreferences.getCursorGlowRadius()));
+        mTerminalView.setSmoothCursorGlowRadius(dpToPx(glowRadiusDp));
         mTerminalView.setSmoothCursorGlowPulse(mPreferences.isCursorGlowPulseEnabled());
         mTerminalView.setSmoothCursorEnabled(smooth);
 
@@ -1102,14 +1107,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         boolean extraKeysBlurEnabled = mPreferences.isWallpaperExtraKeysBlurEnabled();
         boolean sessionsBlurEnabled = mPreferences.isWallpaperSessionsDrawerBlurEnabled();
         int surfaceColor = TermuxAppTheme.getSurfaceColor(this);
-        int foregroundColor = TermuxAppTheme.getForegroundColor(this);
-        int tintColor = (BLUR_PANEL_TINT_ALPHA << 24) | (surfaceColor & 0x00ffffff);
-        int borderColor = (BLUR_PANEL_BORDER_ALPHA << 24) | (foregroundColor & 0x00ffffff);
+        int tintColor = (BLUR_PANEL_TINT_ALPHA << 24)
+            | (TermuxAppTheme.getBlurPanelTintColor(this) & 0x00ffffff);
 
         if (mLiveBlurController != null) {
             mLiveBlurController.setConfig(extraKeysBlurEnabled, sessionsBlurEnabled,
-                tintColor, borderColor, Math.max(1, dpToPx(1)),
-                TermuxAppTheme.getBackgroundColor(this), dpToPx(BLUR_PANEL_RADIUS_DP));
+                tintColor, TermuxAppTheme.getBackgroundColor(this), dpToPx(BLUR_PANEL_RADIUS_DP));
         }
 
         ViewPager toolbar = getTerminalToolbarViewPager();

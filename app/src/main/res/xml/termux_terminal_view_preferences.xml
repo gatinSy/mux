@@ -21,6 +21,7 @@
             android:max="25"
             app:min="1"
             app:showSeekBarValue="true"
+            app:summary="@string/termux_appearance_blur_radius_summary"
             app:title="@string/termux_appearance_blur_radius_title" />
 
         <SeekBarPreference
@@ -29,6 +30,7 @@
             android:max="100"
             app:min="0"
             app:showSeekBarValue="true"
+            app:summary="@string/termux_appearance_tint_intensity_summary"
             app:title="@string/termux_appearance_tint_intensity_title" />
 
     </PreferenceCategory>
@@ -49,21 +51,6 @@
             app:showSeekBarValue="true"
             app:title="@string/termux_appearance_cursor_opacity_title" />
 
-        <SeekBarPreference
-            app:key="cursor_blink_rate"
-            android:max="2000"
-            app:defaultValue="500"
-            app:min="0"
-            app:seekBarIncrement="50"
-            app:showSeekBarValue="true"
-            app:title="@string/termux_appearance_cursor_blink_rate_title" />
-
-        <Preference
-            app:key="cursor_blink_rate_reset"
-            app:persistent="false"
-            app:summary="@string/termux_appearance_cursor_blink_rate_reset_summary"
-            app:title="@string/termux_appearance_cursor_blink_rate_reset_title" />
-
         <SwitchPreferenceCompat
             app:key="cursor_glow_enabled"
             app:summaryOff="@string/termux_appearance_cursor_glow_off"
@@ -81,8 +68,8 @@
 
         <SeekBarPreference
             app:key="cursor_glow_radius"
-            android:max="64"
-            app:defaultValue="24"
+            android:max="48"
+            app:defaultValue="20"
             app:min="4"
             app:showSeekBarValue="true"
             app:title="@string/termux_appearance_cursor_glow_radius_title" />
@@ -95,13 +82,7 @@
 
     </PreferenceCategory>
 
-    <PreferenceCategory app:title="@string/termux_appearance_others_category">
-
-        <SwitchPreferenceCompat
-            app:key="terminal_margin_adjustment"
-            app:summaryOff="@string/termux_terminal_view_terminal_margin_adjustment_off"
-            app:summaryOn="@string/termux_terminal_view_terminal_margin_adjustment_on"
-            app:title="@string/termux_terminal_view_terminal_margin_adjustment_title" />
+    <PreferenceCategory app:title="@string/termux_appearance_interface_category">
 
         <SwitchPreferenceCompat
             app:key="wallpaper_blur_extra_keys"
@@ -114,6 +95,16 @@
             app:summaryOff="@string/termux_appearance_sessions_blur_off"
             app:summaryOn="@string/termux_appearance_sessions_blur_on"
             app:title="@string/termux_appearance_sessions_blur_title" />
+
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="@string/termux_appearance_terminal_category">
+
+        <SwitchPreferenceCompat
+            app:key="terminal_margin_adjustment"
+            app:summaryOff="@string/termux_terminal_view_terminal_margin_adjustment_off"
+            app:summaryOn="@string/termux_terminal_view_terminal_margin_adjustment_on"
+            app:title="@string/termux_terminal_view_terminal_margin_adjustment_title" />
 
     </PreferenceCategory>
 

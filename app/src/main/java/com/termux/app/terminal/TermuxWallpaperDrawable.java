@@ -50,7 +50,12 @@ public final class TermuxWallpaperDrawable extends Drawable {
 
         int save = canvas.save();
         canvas.clipRect(bounds);
-        canvas.translate(bounds.left, bounds.top);
+        // Keep the fixed scale but center it in the current window bounds. The window shrinks
+        // while the keyboard is visible, and a top-left anchor left a lopsided crop, especially
+        // in landscape where the keyboard covers most of the height.
+        canvas.translate(
+            bounds.left + Math.min(0, (bounds.width() - frameWidth) / 2),
+            bounds.top + Math.min(0, (bounds.height() - frameHeight) / 2));
         canvas.drawBitmap(bitmap, mSourceRect, mDestinationRect, mPaint);
         canvas.restoreToCount(save);
     }
