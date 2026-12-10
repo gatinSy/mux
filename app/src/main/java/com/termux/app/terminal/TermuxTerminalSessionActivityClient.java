@@ -517,20 +517,41 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
             final Typeface newTypeface = (fontFile.exists() && fontFile.length() > 0) ? Typeface.createFromFile(fontFile) : Typeface.MONOSPACE;
 
-            Typeface newItalicTypeface = null;
-            File italicFontFile = TermuxConstants.TERMUX_FONT_ITALIC_FILE;
-            if (italicFontFile.exists() && italicFontFile.length() > 0) {
-                try {
-                    newItalicTypeface = Typeface.createFromFile(italicFontFile);
-                } catch (Exception e) {
-                    // Keep the simulated italic of the normal typeface if the optional file is invalid.
-                    Logger.logStackTraceWithMessage(LOG_TAG, "Error loading " + italicFontFile.getAbsolutePath(), e);
-                }
-            }
+            final Typeface newBoldTypeface = loadOptionalTypeface(TermuxConstants.TERMUX_FONT_BOLD_FILE);
+            final Typeface newItalicTypeface = loadOptionalTypeface(TermuxConstants.TERMUX_FONT_ITALIC_FILE);
+            final Typeface newBoldItalicTypeface = loadOptionalTypeface(TermuxConstants.TERMUX_FONT_BOLD_ITALIC_FILE);
 
-            mActivity.getTerminalView().setTypeface(newTypeface, newItalicTypeface);
+            mActivity.getTerminalView().setTypeface(newTypeface, newBoldTypeface, newItalicTypeface, newBoldItalicTypeface);
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "Error in checkForFontAndColors()", e);
+        }
+    }
+
+    /**
+     * Load an optional font file, returning {@code null} when the file is absent or invalid so the
+     * renderer can fall back to a derived style instead of failing. A sibling {@code .otf} file is
+     * tried when the {@code .ttf} path is missing.
+     */
+    @Nullable
+    private static Typeface loadOptionalTypeface(File fontFile) {
+        Typeface typeface = loadTypefaceFile(fontFile);
+        if (typeface != null) return typeface;
+
+        final String path = fontFile.getPath();
+        if (path.endsWith(".ttf")) {
+            return loadTypefaceFile(new File(path.substring(0, path.length() - 4) + ".otf"));
+        }
+        return null;
+    }
+
+    @Nullable
+    private static Typeface loadTypefaceFile(File fontFile) {
+        if (!fontFile.exists() || fontFile.length() <= 0) return null;
+        try {
+            return Typeface.createFromFile(fontFile);
+        } catch (Exception e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Error loading " + fontFile.getAbsolutePath(), e);
+            return null;
         }
     }
 

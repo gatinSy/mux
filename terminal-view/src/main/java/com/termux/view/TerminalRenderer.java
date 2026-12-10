@@ -28,11 +28,19 @@ public final class TerminalRenderer {
 
     final int mTextSize;
     final Typeface mTypeface;
+    /** Optional separate bold typeface, or {@code null} to fake bold on the normal typeface. */
+    @Nullable
+    final Typeface mBoldTypeface;
     /** Optional separate italic typeface, or {@code null} to skew the normal typeface. */
     @Nullable
     final Typeface mItalicTypeface;
+    /** Optional separate bold italic typeface, or {@code null} to fall back to the other styles. */
+    @Nullable
+    final Typeface mBoldItalicTypeface;
     private final Paint mTextPaint = new Paint();
+    private final Paint mBoldPaint = new Paint();
     private final Paint mItalicPaint = new Paint();
+    private final Paint mBoldItalicPaint = new Paint();
     /** Paint and path reused for the kitty styled underlines. */
     private final Paint mUnderlinePaint = new Paint();
     private final Path mUnderlinePath = new Path();
@@ -68,25 +76,54 @@ public final class TerminalRenderer {
 
     /** Paint state as last applied, so a run only touches the native paint when it differs. */
     private final PaintState mTextPaintState = new PaintState();
+    private final PaintState mBoldPaintState = new PaintState();
     private final PaintState mItalicPaintState = new PaintState();
+    private final PaintState mBoldItalicPaintState = new PaintState();
+
+    /** Paint selected for the run being drawn, reused to avoid per-run allocations. */
+    private Paint mSelectedPaint = mTextPaint;
+    private PaintState mSelectedPaintState = mTextPaintState;
+    private boolean mSelectedFakeBold;
+    private boolean mSelectedSkewItalic;
+    /** Whether the selected paint uses a dedicated typeface instead of the normal one. */
+    private boolean mSelectedDedicatedTypeface;
 
     public TerminalRenderer(int textSize, Typeface typeface) {
-        this(textSize, typeface, null);
+        this(textSize, typeface, null, null, null);
     }
 
     public TerminalRenderer(int textSize, Typeface typeface, @Nullable Typeface italicTypeface) {
+        this(textSize, typeface, null, italicTypeface, null);
+    }
+
+    public TerminalRenderer(int textSize, Typeface typeface, @Nullable Typeface boldTypeface,
+                            @Nullable Typeface italicTypeface, @Nullable Typeface boldItalicTypeface) {
         mTextSize = textSize;
         mTypeface = typeface;
+        mBoldTypeface = boldTypeface;
         mItalicTypeface = italicTypeface;
+        mBoldItalicTypeface = boldItalicTypeface;
 
         mTextPaint.setTypeface(typeface);
         mTextPaint.setAntiAlias(true);
         mTextPaint.setTextSize(textSize);
 
+        if (boldTypeface != null) {
+            mBoldPaint.setTypeface(boldTypeface);
+            mBoldPaint.setAntiAlias(true);
+            mBoldPaint.setTextSize(textSize);
+        }
+
         if (italicTypeface != null) {
             mItalicPaint.setTypeface(italicTypeface);
             mItalicPaint.setAntiAlias(true);
             mItalicPaint.setTextSize(textSize);
+        }
+
+        if (boldItalicTypeface != null) {
+            mBoldItalicPaint.setTypeface(boldItalicTypeface);
+            mBoldItalicPaint.setAntiAlias(true);
+            mBoldItalicPaint.setTextSize(textSize);
         }
 
         mUnderlinePaint.setAntiAlias(true);
@@ -98,7 +135,9 @@ public final class TerminalRenderer {
         mFontLineSpacingAndAscent = mFontLineSpacing + mFontAscent;
         mFontWidth = mTextPaint.measureText("X");
         mTextPaintState.capture(mTextPaint);
+        if (boldTypeface != null) mBoldPaintState.capture(mBoldPaint);
         if (italicTypeface != null) mItalicPaintState.capture(mItalicPaint);
+        if (boldItalicTypeface != null) mBoldItalicPaintState.capture(mBoldItalicPaint);
 
         StringBuilder sb = new StringBuilder(" ");
         for (int i = 0; i < asciiMeasures.length; i++) {
@@ -481,13 +520,13 @@ public final class TerminalRenderer {
         float left = gridLeft;
         float right = gridRight;
 
-        final boolean useItalicTypeface = italic && mItalicTypeface != null;
+        selectPaint(bold, italic);
 
         // Compare the accumulated width against the expected run width in pixels. Dividing by the
         // font width per run is wasted work for the common case where the font is truly monospaced.
         final float expectedRunWidth = runWidthColumns * mFontWidth;
         boolean savedMatrix = false;
-        if (!useItalicTypeface && mes > 0.f
+        if (!mSelectedDedicatedTypeface && mes > 0.f
             && Math.abs(mes - expectedRunWidth) > 0.01f * mFontWidth) {
             final float scale = expectedRunWidth / mes;
             canvas.save();
@@ -524,19 +563,18 @@ public final class TerminalRenderer {
                 foreColor = 0xFF000000 + (red << 16) + (green << 8) + blue;
             }
 
-            final Paint paint = useItalicTypeface ? mItalicPaint : mTextPaint;
-            final PaintState state = useItalicTypeface ? mItalicPaintState : mTextPaintState;
-            setPaintState(paint, state, foreColor, bold, !useItalicTypeface && italic, strikeThrough);
+            setPaintState(mSelectedPaint, mSelectedPaintState, foreColor, mSelectedFakeBold,
+                mSelectedSkewItalic, strikeThrough);
 
-            if (useItalicTypeface) {
-                drawItalicText(canvas, paint, text, startCharIndex, runWidthChars,
+            if (mSelectedDedicatedTypeface) {
+                drawGridText(canvas, mSelectedPaint, text, startCharIndex, runWidthChars,
                     startColumn, y - mFontLineSpacingAndAscent);
             } else {
                 // The text alignment is the default Paint.Align.LEFT.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex, runWidthChars, left, y - mFontLineSpacingAndAscent, false, paint);
+                    canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex, runWidthChars, left, y - mFontLineSpacingAndAscent, false, mSelectedPaint);
                 } else {
-                    canvas.drawText(text, startCharIndex, runWidthChars, left, y - mFontLineSpacingAndAscent, paint);
+                    canvas.drawText(text, startCharIndex, runWidthChars, left, y - mFontLineSpacingAndAscent, mSelectedPaint);
                 }
             }
         }
@@ -635,9 +673,9 @@ public final class TerminalRenderer {
         }
     }
 
-    /** Draw a glyph run with an italic typeface at its natural size, one code point per cell. */
-    private void drawItalicText(Canvas canvas, Paint paint, char[] text, int startCharIndex, int runWidthChars,
-                                int startColumn, float baseline) {
+    /** Draw a glyph run with a dedicated typeface at its natural size, one code point per cell. */
+    private void drawGridText(Canvas canvas, Paint paint, char[] text, int startCharIndex, int runWidthChars,
+                              int startColumn, float baseline) {
         int end = startCharIndex + runWidthChars;
         int charIndex = startCharIndex;
         int column = startColumn;
@@ -719,20 +757,19 @@ public final class TerminalRenderer {
         int underlineStyle = underline ? TextStyle.getUnderlineStyle(style) : TextStyle.UNDERLINE_STYLE_NONE;
         boolean italic = (effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
         boolean strikeThrough = (effect & TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH) != 0;
-        boolean useItalicTypeface = italic && mItalicTypeface != null;
+        selectPaint(bold, italic);
 
-        Paint paint = useItalicTypeface ? mItalicPaint : mTextPaint;
-        PaintState state = useItalicTypeface ? mItalicPaintState : mTextPaintState;
-        setPaintState(paint, state, color, bold, !useItalicTypeface && italic, strikeThrough);
+        setPaintState(mSelectedPaint, mSelectedPaintState, color, mSelectedFakeBold,
+            mSelectedSkewItalic, strikeThrough);
 
         float x = column * mFontWidth;
-        if (useItalicTypeface) {
-            drawItalicText(canvas, paint, line, charIndex, runChars, column, baseline);
+        if (mSelectedDedicatedTypeface) {
+            drawGridText(canvas, mSelectedPaint, line, charIndex, runChars, column, baseline);
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             canvas.drawTextRun(line, charIndex, runChars, charIndex, runChars,
-                x, baseline, false, paint);
+                x, baseline, false, mSelectedPaint);
         } else {
-            canvas.drawText(line, charIndex, runEnd, x, baseline, paint);
+            canvas.drawText(line, charIndex, runEnd, x, baseline, mSelectedPaint);
         }
 
         if (underline) {
@@ -742,6 +779,57 @@ public final class TerminalRenderer {
         }
 
         return width;
+    }
+
+    /**
+     * Pick the paint and derived effects for a text style. Dedicated bold and italic files win;
+     * missing files fall back to synthesizing the effect on the closest available typeface.
+     */
+    private void selectPaint(boolean bold, boolean italic) {
+        Paint paint = mTextPaint;
+        PaintState state = mTextPaintState;
+        boolean fakeBold = bold;
+        boolean skewItalic = italic;
+
+        if (bold && italic) {
+            if (mBoldItalicTypeface != null) {
+                paint = mBoldItalicPaint;
+                state = mBoldItalicPaintState;
+                fakeBold = false;
+                skewItalic = false;
+            } else if (mBoldTypeface != null) {
+                paint = mBoldPaint;
+                state = mBoldPaintState;
+                fakeBold = false;
+                skewItalic = true;
+            } else if (mItalicTypeface != null) {
+                paint = mItalicPaint;
+                state = mItalicPaintState;
+                fakeBold = true;
+                skewItalic = false;
+            } else {
+                fakeBold = true;
+                skewItalic = true;
+            }
+        } else if (bold) {
+            if (mBoldTypeface != null) {
+                paint = mBoldPaint;
+                state = mBoldPaintState;
+                fakeBold = false;
+            }
+        } else if (italic) {
+            if (mItalicTypeface != null) {
+                paint = mItalicPaint;
+                state = mItalicPaintState;
+                skewItalic = false;
+            }
+        }
+
+        mSelectedPaint = paint;
+        mSelectedPaintState = state;
+        mSelectedFakeBold = fakeBold;
+        mSelectedSkewItalic = skewItalic;
+        mSelectedDedicatedTypeface = paint != mTextPaint;
     }
 
     /** Set the paint color only when it differs from the cached state. */

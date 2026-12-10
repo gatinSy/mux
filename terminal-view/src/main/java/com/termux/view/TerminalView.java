@@ -741,19 +741,27 @@ public final class TerminalView extends View {
      */
     public void setTextSize(int textSize) {
         mRenderer = new TerminalRenderer(textSize, mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface,
-            mRenderer == null ? null : mRenderer.mItalicTypeface);
+            mRenderer == null ? null : mRenderer.mBoldTypeface,
+            mRenderer == null ? null : mRenderer.mItalicTypeface,
+            mRenderer == null ? null : mRenderer.mBoldItalicTypeface);
         resetSmoothCursorTarget();
         updateSize();
         invalidate();
     }
 
     public void setTypeface(Typeface newTypeface) {
-        setTypeface(newTypeface, null);
+        setTypeface(newTypeface, null, null, null);
     }
 
-    /** Set the normal typeface and an optional separate italic typeface. */
     public void setTypeface(Typeface newTypeface, @Nullable Typeface newItalicTypeface) {
-        mRenderer = new TerminalRenderer(mRenderer.mTextSize, newTypeface, newItalicTypeface);
+        setTypeface(newTypeface, null, newItalicTypeface, null);
+    }
+
+    /** Set the normal typeface and optional dedicated bold, italic and bold italic typefaces. */
+    public void setTypeface(Typeface newTypeface, @Nullable Typeface newBoldTypeface,
+                            @Nullable Typeface newItalicTypeface, @Nullable Typeface newBoldItalicTypeface) {
+        mRenderer = new TerminalRenderer(mRenderer.mTextSize, newTypeface, newBoldTypeface,
+            newItalicTypeface, newBoldItalicTypeface);
         resetSmoothCursorTarget();
         updateSize();
         invalidate();
