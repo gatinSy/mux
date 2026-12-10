@@ -41,6 +41,8 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.Scroller;
 
+import java.util.concurrent.ConcurrentHashMap;
+
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 
@@ -194,11 +196,43 @@ public final class TerminalView extends View {
 
     private final boolean mAccessibilityEnabled;
 
-    /** Last key reported with the kitty keyboard protocol, so the release event can be reported too. */
-    private int mKittyLastKeyCode = -1;
-    private int mKittyLastKeyCodePoint;
-    private int mKittyLastKeyModifiers;
-    private boolean mKittyLastKeyReported;
+    /** Reported kitty sequences per key code, so matching release events can be reported too. */
+    private final ConcurrentHashMap<Integer, KittyKeyState> mKittyKeyStates = new ConcurrentHashMap<>();
+
+    /** Parts of a reported kitty sequence, kept so the matching release can be reported. */
+    private static final class KittyKeyState {
+        final int number;
+        final String alternate;
+        final int modifiers;
+        final char finalChar;
+
+        KittyKeyState(int number, String alternate, int modifiers, char finalChar) {
+            this.number = number;
+            this.alternate = alternate;
+            this.modifiers = modifiers;
+            this.finalChar = finalChar;
+        }
+    }
+
+    /**
+     * DECSET 2026 synchronized output: the running application batches screen updates, so full
+     * redraws are held until it ends the frame or the safety timeout expires.
+     */
+    private static final long SYNCHRONIZED_OUTPUT_TIMEOUT_MS = 150;
+    private Handler mSynchronizedOutputHandler;
+    private boolean mSynchronizedOutputPending;
+    /** Last synchronized output state read from the emulator, to re-arm on each new frame. */
+    private boolean mSynchronizedOutputActive;
+    /** Set when a frame held too long, so a crashed application cannot freeze the view. */
+    private boolean mSynchronizedOutputExpired;
+    private final Runnable mSynchronizedOutputTimeout = new Runnable() {
+        @Override
+        public void run() {
+            mSynchronizedOutputPending = false;
+            mSynchronizedOutputExpired = true;
+            doInvalidate();
+        }
+    };
 
     /** The {@link KeyEvent} is generated from a virtual keyboard, like manually with the {@link KeyEvent#KeyEvent(int, int)} constructor. */
     public final static int KEY_EVENT_SOURCE_VIRTUAL_KEYBOARD = KeyCharacterMap.VIRTUAL_KEYBOARD; // -1
@@ -390,8 +424,39 @@ public final class TerminalView extends View {
 
     @Override
     public void invalidate() {
+        if (mEmulator != null && mEmulator.isSynchronizedOutputEnabled() && !mSynchronizedOutputExpired) {
+            // DECSET 2026: the application is assembling a frame. Hold the full redraw until it
+            // ends the frame, and force one through after the safety timeout in case it crashes.
+            if (!mSynchronizedOutputPending) {
+                mSynchronizedOutputPending = true;
+                synchronizedOutputHandler().postDelayed(mSynchronizedOutputTimeout, SYNCHRONIZED_OUTPUT_TIMEOUT_MS);
+            }
+            return;
+        }
+        doInvalidate();
+    }
+
+    private void doInvalidate() {
+        mSynchronizedOutputPending = false;
+        if (mSynchronizedOutputHandler != null)
+            mSynchronizedOutputHandler.removeCallbacks(mSynchronizedOutputTimeout);
         super.invalidate();
         notifyInvalidated();
+    }
+
+    private Handler synchronizedOutputHandler() {
+        if (mSynchronizedOutputHandler == null)
+            mSynchronizedOutputHandler = new Handler(Looper.getMainLooper());
+        return mSynchronizedOutputHandler;
+    }
+
+    /** Drop any held synchronized output frame, like when switching sessions. */
+    private void resetSynchronizedOutput() {
+        mSynchronizedOutputPending = false;
+        mSynchronizedOutputActive = false;
+        mSynchronizedOutputExpired = false;
+        if (mSynchronizedOutputHandler != null)
+            mSynchronizedOutputHandler.removeCallbacks(mSynchronizedOutputTimeout);
     }
 
     @Override
@@ -432,8 +497,8 @@ public final class TerminalView extends View {
         mTermSession = session;
         mEmulator = null;
         mCombiningAccent = 0;
-        mKittyLastKeyReported = false;
-        mKittyLastKeyCode = -1;
+        mKittyKeyStates.clear();
+        resetSynchronizedOutput();
 
         // The emulator's cached value will be read in `updateSize()` when emulator is set.
         setTopRow(0, false);
@@ -599,6 +664,13 @@ public final class TerminalView extends View {
 
     public void onScreenUpdated(boolean skipScrolling) {
         if (mEmulator == null) return;
+
+        final boolean synchronizedOutput = mEmulator.isSynchronizedOutputEnabled();
+        if (synchronizedOutput != mSynchronizedOutputActive) {
+            mSynchronizedOutputActive = synchronizedOutput;
+            // Re-enabling synchronized output starts a new frame, so re-arm the hold.
+            mSynchronizedOutputExpired = false;
+        }
 
         boolean alternateBufferActive = mEmulator.isAlternateBufferActive();
         if (alternateBufferActive != mLastAlternateBufferActive) {
@@ -964,7 +1036,8 @@ public final class TerminalView extends View {
         if (shiftDown) keyMod |= KeyHandler.KEYMOD_SHIFT;
         if (event.isNumLockOn()) keyMod |= KeyHandler.KEYMOD_NUM_LOCK;
         // https://github.com/termux/termux-app/issues/731
-        if (!event.isFunctionPressed() && handleKeyCode(keyCode, keyMod)) {
+        if (!event.isFunctionPressed() && handleKeyCode(keyCode, keyMod,
+            event.getRepeatCount() > 0 ? 2 : 1, event)) {
             if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) mClient.logInfo(LOG_TAG, "handleKeyCode() took key event");
             return true;
         }
@@ -1001,8 +1074,8 @@ public final class TerminalView extends View {
                 if (combinedChar > 0) result = combinedChar;
                 mCombiningAccent = 0;
             }
-            if (!sendKittyKeyEvent(keyCode, getKittyCodePoint(event, result, effectiveMetaState, shiftDown),
-                controlDown, leftAltDown, shiftDown, event.getRepeatCount() > 0 ? 2 : 1)) {
+            if (!sendKittyKeyEvent(keyCode, getKittyCodePoint(event, result, effectiveMetaState),
+                result, controlDown, leftAltDown, shiftDown, event.getRepeatCount() > 0 ? 2 : 1, event)) {
                 inputCodePoint(event.getDeviceId(), result, controlDown, leftAltDown);
             }
         }
@@ -1013,13 +1086,15 @@ public final class TerminalView extends View {
     }
 
     /**
-     * The kitty keyboard protocol reports the base key code point, with shift only encoded in the
-     * modifier bits. So shift+a is reported as {@code 97;2u} instead of {@code 65;2u}.
+     * The kitty keyboard protocol always reports the unshifted key code point, with shift and
+     * caps lock only encoded in the modifier bits. So shift+a is reported as {@code 97;2u}, and
+     * the shifted {@code A} is only sent as an alternate key or as associated text.
      */
-    private int getKittyCodePoint(KeyEvent event, int codePoint, int effectiveMetaState, boolean shiftDown) {
-        if (!shiftDown) return codePoint;
-        final int unshifted = event.getUnicodeChar(effectiveMetaState
-            & ~(KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON | KeyEvent.META_SHIFT_RIGHT_ON));
+    private int getKittyCodePoint(KeyEvent event, int codePoint, int effectiveMetaState) {
+        final int baseState = effectiveMetaState
+            & ~(KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON | KeyEvent.META_SHIFT_RIGHT_ON
+                | KeyEvent.META_CAPS_LOCK_ON);
+        final int unshifted = event.getUnicodeChar(baseState);
         if (unshifted <= 0 || (unshifted & KeyCharacterMap.COMBINING_ACCENT) != 0) return codePoint;
         return unshifted;
     }
@@ -1027,15 +1102,17 @@ public final class TerminalView extends View {
     /**
      * Report a key with the kitty keyboard protocol when the running application asked for it.
      * <p>
-     * The disambiguate flag (1) only reports modified keys, while the report all keys flag (8)
+     * The disambiguate flag (1) only reports ambiguous keys, while the report all keys flag (8)
      * reports every key as an escape code. The event type is only added when the application also
-     * requested event types (flag 2), so a plain {@code CSI codepoint;modifiers u} is sent otherwise.
+     * requested event types (flag 2). Flags 4 and 16 add the shifted alternate key and the text
+     * produced by the key.
      *
-     * @param eventType 1 for press, 2 for repeat, 3 for release.
+     * @param textCodePoint The code point the key produces, before the base code point conversion.
+     * @param eventType     1 for press, 2 for repeat, 3 for release.
      * @return Whether the key was reported and must not be sent through the legacy path.
      */
-    private boolean sendKittyKeyEvent(int keyCode, int codePoint, boolean controlDown, boolean altDown,
-                                      boolean shiftDown, int eventType) {
+    private boolean sendKittyKeyEvent(int keyCode, int codePoint, int textCodePoint, boolean controlDown,
+                                      boolean altDown, boolean shiftDown, int eventType, KeyEvent event) {
         if (mEmulator == null || mTermSession == null || codePoint <= 0) return false;
         // Fn shortcuts on the extra keys toolbar are consumed by the client, not sent to the shell.
         if (mClient.readFnKey()) return false;
@@ -1043,36 +1120,312 @@ public final class TerminalView extends View {
         final int flags = mEmulator.getKittyKeyboardFlags();
         if (flags == 0) return false;
 
+        final boolean reportAllKeys = (flags & 8) != 0;
+        final boolean disambiguate = (flags & 1) != 0;
+
         int modifiers = 1; // The kitty protocol encodes "no modifiers" as 1.
         if (shiftDown) modifiers += 1;
         if (altDown) modifiers += 2;
         if (controlDown) modifiers += 4;
 
-        final boolean reportAllKeys = (flags & 8) != 0;
-        final boolean disambiguate = (flags & 1) != 0;
         // Shift alone still produces normal text, only control or alt make a key ambiguous.
         final boolean ambiguous = ((modifiers - 1) & ~1) != 0 || codePoint < 32;
         if (!reportAllKeys && !(disambiguate && ambiguous)) return false;
 
-        final StringBuilder sequence = new StringBuilder("\033[").append(codePoint).append(';').append(modifiers);
-        if ((flags & 2) != 0) sequence.append(':').append(eventType);
-        sequence.append('u');
-        mTermSession.write(sequence.toString());
+        if (event != null && event.isMetaPressed()) modifiers += 8;
+        if (reportAllKeys) modifiers = addKittyLockModifiers(modifiers, event);
 
-        mKittyLastKeyCode = keyCode;
-        mKittyLastKeyCodePoint = codePoint;
-        mKittyLastKeyModifiers = modifiers;
-        mKittyLastKeyReported = true;
+        String alternate = "";
+        if ((flags & 4) != 0 && shiftDown && textCodePoint > 0 && textCodePoint != codePoint)
+            alternate = ":" + textCodePoint;
+
+        // Associated text is only defined together with the report all keys enhancement.
+        String text = "";
+        if (reportAllKeys && (flags & 16) != 0 && isKittyTextCodePoint(textCodePoint))
+            text = ";" + textCodePoint;
+
+        sendKittySequence(keyCode, codePoint, alternate, modifiers, text, 'u', eventType);
         return true;
     }
 
+    /**
+     * Report a functional key (arrows, function keys, keypad) with the kitty keyboard protocol.
+     * <p>
+     * Enter, Tab and Backspace keep their legacy bytes when only disambiguate (flag 1) is active,
+     * so that {@code reset} still works, and are only reported as escape codes with flag 8.
+     */
+    private boolean sendKittyFunctionalKey(int keyCode, int keyMod, int eventType, KeyEvent event) {
+        if (mEmulator == null || mTermSession == null) return false;
+        if (mClient.readFnKey()) return false;
+
+        final int flags = mEmulator.getKittyKeyboardFlags();
+        if (flags == 0) return false;
+
+        final long packed = kittyFunctionalKey(keyCode);
+        if (packed == -1) return false;
+
+        final boolean reportAllKeys = (flags & 8) != 0;
+        // Modifier keys are only reported when every key is reported.
+        if (isKittyModifierKey(keyCode) && !reportAllKeys) return false;
+        if (!reportAllKeys) {
+            // Enter, Tab and Backspace (C0 keys) are exempt from the disambiguate enhancement.
+            if ((flags & 1) == 0) return false;
+            if (keyCode == KeyEvent.KEYCODE_ENTER
+                || keyCode == KeyEvent.KEYCODE_TAB || keyCode == KeyEvent.KEYCODE_DEL) return false;
+        }
+        // Keypad digits only exist as such while Num Lock is on, otherwise they are navigation keys.
+        if (isKittyNumpadDigit(keyCode) && (keyMod & KeyHandler.KEYMOD_NUM_LOCK) == 0) return false;
+
+        int modifiers = 1;
+        if ((keyMod & KeyHandler.KEYMOD_SHIFT) != 0) modifiers += 1;
+        if ((keyMod & KeyHandler.KEYMOD_ALT) != 0) modifiers += 2;
+        if ((keyMod & KeyHandler.KEYMOD_CTRL) != 0) modifiers += 4;
+        if (event != null && event.isMetaPressed()) modifiers += 8;
+        if (reportAllKeys) modifiers = addKittyLockModifiers(modifiers, event);
+
+        sendKittySequence(keyCode, (int) (packed >> 8), "", modifiers, "",
+            (char) (packed & 0xFF), eventType);
+        return true;
+    }
+
+    /**
+     * Emit a kitty sequence and remember it so a matching release can be reported.
+     * <p>
+     * The canonical form omits the parameters when there are no modifiers, event types, alternate
+     * keys or text, which keeps unmodified arrows as {@code CSI A} and inserts as {@code CSI 2~}.
+     */
+    private void sendKittySequence(int keyCode, int number, String alternate, int modifiers,
+                                   String text, char finalChar, int eventType) {
+        final boolean reportEventTypes = (mEmulator.getKittyKeyboardFlags() & 2) != 0;
+        final boolean letterForm = finalChar != 'u' && finalChar != '~';
+        final boolean needModifierField = modifiers != 1 || reportEventTypes || !text.isEmpty();
+
+        final StringBuilder sequence = new StringBuilder("\033[");
+        if (!letterForm || needModifierField) sequence.append(number);
+        sequence.append(alternate);
+        if (needModifierField) {
+            sequence.append(';');
+            if (modifiers != 1 || reportEventTypes) sequence.append(modifiers);
+            if (reportEventTypes) sequence.append(':').append(eventType);
+        }
+        sequence.append(text).append(finalChar);
+        mTermSession.write(sequence.toString());
+
+        // Release and repeat events are only useful when the application asked for event types.
+        if (reportEventTypes)
+            mKittyKeyStates.put(keyCode, new KittyKeyState(number, alternate, modifiers, finalChar));
+        else
+            mKittyKeyStates.remove(keyCode);
+    }
+
     /** Report a key release if the press was reported and the application asked for event types. */
-    private void sendKittyKeyRelease(int keyCode) {
-        if (!mKittyLastKeyReported || keyCode != mKittyLastKeyCode) return;
-        mKittyLastKeyReported = false;
+    private void sendKittyKeyRelease(int keyCode, KeyEvent event) {
+        final KittyKeyState state = mKittyKeyStates.remove(keyCode);
+        if (state == null || mEmulator == null || mTermSession == null) return;
+
+        final int flags = mEmulator.getKittyKeyboardFlags();
+        if ((flags & 2) == 0) return;
+
+        int modifiers = state.modifiers;
+        if (isKittyModifierKey(keyCode) && event != null) {
+            modifiers = 1;
+            if (event.isShiftPressed()) modifiers += 1;
+            if (event.isAltPressed()) modifiers += 2;
+            if (event.isCtrlPressed()) modifiers += 4;
+            if (event.isMetaPressed()) modifiers += 8;
+            if ((flags & 8) != 0) modifiers = addKittyLockModifiers(modifiers, event);
+        }
+        sendKittySequence(keyCode, state.number, state.alternate, modifiers, "", state.finalChar, 3);
+        mKittyKeyStates.remove(keyCode);
+    }
+
+    /**
+     * Report the release of a key pressed by the extra keys toolbar. Those buttons have no key up
+     * event of their own, so the release is sent when the finger is lifted. The stored press state
+     * carries the original sequence, so the release always matches its press.
+     */
+    public void releaseExtraKey(int keyCode) {
         if (mEmulator == null || mTermSession == null) return;
-        if ((mEmulator.getKittyKeyboardFlags() & 2) == 0) return;
-        mTermSession.write("\033[" + mKittyLastKeyCodePoint + ";" + mKittyLastKeyModifiers + ":3u");
+        sendKittyKeyRelease(keyCode, null);
+    }
+
+    /** Whether the application asked for kitty keyboard press, repeat and release event types. */
+    public boolean isKittyEventTypesEnabled() {
+        return mEmulator != null && (mEmulator.getKittyKeyboardFlags() & 2) != 0;
+    }
+
+
+    /** The kitty protocol forbids control codes in the associated text field. */
+    private static boolean isKittyTextCodePoint(int codePoint) {
+        return codePoint >= 0x20 && !(codePoint >= 0x7F && codePoint <= 0x9F);
+    }
+
+    /**
+     * Whether text without an associated key must be reported as a kitty text event, which requires
+     * both the report all keys and the report associated text enhancements.
+     */
+    private boolean isKittyTextReportingEnabled() {
+        return mEmulator != null && (mEmulator.getKittyKeyboardFlags() & (8 | 16)) == (8 | 16);
+    }
+
+    private static int addKittyLockModifiers(int modifiers, KeyEvent event) {
+        if (event == null) return modifiers;
+        if (event.isCapsLockOn()) modifiers += 64;
+        if (event.isNumLockOn()) modifiers += 128;
+        return modifiers;
+    }
+
+    private static boolean isKittyModifierKey(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_SHIFT_LEFT:
+            case KeyEvent.KEYCODE_SHIFT_RIGHT:
+            case KeyEvent.KEYCODE_CTRL_LEFT:
+            case KeyEvent.KEYCODE_CTRL_RIGHT:
+            case KeyEvent.KEYCODE_ALT_LEFT:
+            case KeyEvent.KEYCODE_ALT_RIGHT:
+            case KeyEvent.KEYCODE_META_LEFT:
+            case KeyEvent.KEYCODE_META_RIGHT:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static boolean isKittyNumpadDigit(int keyCode) {
+        return (keyCode >= KeyEvent.KEYCODE_NUMPAD_0 && keyCode <= KeyEvent.KEYCODE_NUMPAD_9)
+            || keyCode == KeyEvent.KEYCODE_NUMPAD_DOT;
+    }
+
+    /**
+     * Map an Android key code to the kitty functional key number and final byte, packed as
+     * {@code number << 8 | final}. Returns {@code -1} when the key has no functional encoding.
+     */
+    private static long kittyFunctionalKey(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_ESCAPE:
+            case KeyEvent.KEYCODE_BACK:
+                return kittyKey(27, 'u');
+            case KeyEvent.KEYCODE_ENTER:
+                return kittyKey(13, 'u');
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                return kittyKey(57414, 'u'); // KP_ENTER
+            case KeyEvent.KEYCODE_TAB:
+                return kittyKey(9, 'u');
+            case KeyEvent.KEYCODE_DEL:
+                return kittyKey(127, 'u');
+            case KeyEvent.KEYCODE_FORWARD_DEL:
+                return kittyKey(3, '~');
+            case KeyEvent.KEYCODE_INSERT:
+                return kittyKey(2, '~');
+            case KeyEvent.KEYCODE_PAGE_UP:
+                return kittyKey(5, '~');
+            case KeyEvent.KEYCODE_PAGE_DOWN:
+                return kittyKey(6, '~');
+            case KeyEvent.KEYCODE_DPAD_UP:
+                return kittyKey(1, 'A');
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                return kittyKey(1, 'B');
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                return kittyKey(1, 'C');
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                return kittyKey(1, 'D');
+            case KeyEvent.KEYCODE_MOVE_HOME:
+                return kittyKey(1, 'H');
+            case KeyEvent.KEYCODE_MOVE_END:
+                return kittyKey(1, 'F');
+            case KeyEvent.KEYCODE_F1:
+                return kittyKey(1, 'P');
+            case KeyEvent.KEYCODE_F2:
+                return kittyKey(1, 'Q');
+            case KeyEvent.KEYCODE_F3:
+                return kittyKey(13, '~');
+            case KeyEvent.KEYCODE_F4:
+                return kittyKey(1, 'S');
+            case KeyEvent.KEYCODE_F5:
+                return kittyKey(15, '~');
+            case KeyEvent.KEYCODE_F6:
+                return kittyKey(17, '~');
+            case KeyEvent.KEYCODE_F7:
+                return kittyKey(18, '~');
+            case KeyEvent.KEYCODE_F8:
+                return kittyKey(19, '~');
+            case KeyEvent.KEYCODE_F9:
+                return kittyKey(20, '~');
+            case KeyEvent.KEYCODE_F10:
+                return kittyKey(21, '~');
+            case KeyEvent.KEYCODE_F11:
+                return kittyKey(23, '~');
+            case KeyEvent.KEYCODE_F12:
+                return kittyKey(24, '~');
+            case KeyEvent.KEYCODE_SPACE:
+                return kittyKey(32, 'u');
+            case KeyEvent.KEYCODE_CAPS_LOCK:
+                return kittyKey(57358, 'u');
+            case KeyEvent.KEYCODE_SCROLL_LOCK:
+                return kittyKey(57359, 'u');
+            case KeyEvent.KEYCODE_NUM_LOCK:
+                return kittyKey(57360, 'u');
+            case KeyEvent.KEYCODE_SYSRQ:
+                return kittyKey(57361, 'u'); // PRINT_SCREEN
+            case KeyEvent.KEYCODE_MENU:
+                return kittyKey(57363, 'u');
+            case KeyEvent.KEYCODE_NUMPAD_0:
+                return kittyKey(57399, 'u');
+            case KeyEvent.KEYCODE_NUMPAD_1:
+                return kittyKey(57400, 'u');
+            case KeyEvent.KEYCODE_NUMPAD_2:
+                return kittyKey(57401, 'u');
+            case KeyEvent.KEYCODE_NUMPAD_3:
+                return kittyKey(57402, 'u');
+            case KeyEvent.KEYCODE_NUMPAD_4:
+                return kittyKey(57403, 'u');
+            case KeyEvent.KEYCODE_NUMPAD_5:
+                return kittyKey(57404, 'u');
+            case KeyEvent.KEYCODE_NUMPAD_6:
+                return kittyKey(57405, 'u');
+            case KeyEvent.KEYCODE_NUMPAD_7:
+                return kittyKey(57406, 'u');
+            case KeyEvent.KEYCODE_NUMPAD_8:
+                return kittyKey(57407, 'u');
+            case KeyEvent.KEYCODE_NUMPAD_9:
+                return kittyKey(57408, 'u');
+            case KeyEvent.KEYCODE_NUMPAD_DOT:
+                return kittyKey(57409, 'u'); // KP_DECIMAL
+            case KeyEvent.KEYCODE_NUMPAD_DIVIDE:
+                return kittyKey(57410, 'u');
+            case KeyEvent.KEYCODE_NUMPAD_MULTIPLY:
+                return kittyKey(57411, 'u');
+            case KeyEvent.KEYCODE_NUMPAD_SUBTRACT:
+                return kittyKey(57412, 'u');
+            case KeyEvent.KEYCODE_NUMPAD_ADD:
+                return kittyKey(57413, 'u');
+            case KeyEvent.KEYCODE_NUMPAD_EQUALS:
+                return kittyKey(57415, 'u');
+            case KeyEvent.KEYCODE_NUMPAD_COMMA:
+                return kittyKey(57416, 'u'); // KP_SEPARATOR
+            case KeyEvent.KEYCODE_SHIFT_LEFT:
+                return kittyKey(57441, 'u');
+            case KeyEvent.KEYCODE_CTRL_LEFT:
+                return kittyKey(57442, 'u');
+            case KeyEvent.KEYCODE_ALT_LEFT:
+                return kittyKey(57443, 'u');
+            case KeyEvent.KEYCODE_META_LEFT:
+                return kittyKey(57444, 'u');
+            case KeyEvent.KEYCODE_SHIFT_RIGHT:
+                return kittyKey(57447, 'u');
+            case KeyEvent.KEYCODE_CTRL_RIGHT:
+                return kittyKey(57448, 'u');
+            case KeyEvent.KEYCODE_ALT_RIGHT:
+                return kittyKey(57449, 'u');
+            case KeyEvent.KEYCODE_META_RIGHT:
+                return kittyKey(57450, 'u');
+            default:
+                return -1;
+        }
+    }
+
+    private static long kittyKey(int number, char finalChar) {
+        return ((long) number << 8) | finalChar;
     }
 
     public void inputCodePoint(int eventSource, int codePoint, boolean controlDownFromEvent, boolean leftAltDownFromEvent) {
@@ -1135,6 +1488,14 @@ public final class TerminalView extends View {
                 }
             }
 
+            // Kitty text events carry text that has no key associated with it, like IME output and
+            // text from the extra keys toolbar. The key number 0 marks a pure text event.
+            if (!controlDown && !altDown && isKittyTextReportingEnabled()
+                && isKittyTextCodePoint(codePoint)) {
+                mTermSession.write("\033[0;;" + codePoint + "u");
+                return;
+            }
+
             // If left alt, send escape before the code point to make e.g. Alt+B and Alt+F work in readline:
             mTermSession.writeCodePoint(altDown, codePoint);
         }
@@ -1142,11 +1503,18 @@ public final class TerminalView extends View {
 
     /** Input the specified keyCode if applicable and return if the input was consumed. */
     public boolean handleKeyCode(int keyCode, int keyMod) {
+        return handleKeyCode(keyCode, keyMod, 1, null);
+    }
+
+    private boolean handleKeyCode(int keyCode, int keyMod, int eventType, KeyEvent event) {
         // Ensure cursor is shown when a key is pressed down like long hold on (arrow) keys
         if (mEmulator != null)
             mEmulator.setCursorBlinkState(true);
 
         if (handleKeyCodeAction(keyCode, keyMod))
+            return true;
+
+        if (sendKittyFunctionalKey(keyCode, keyMod, eventType, event))
             return true;
 
         TerminalEmulator term = mTermSession.getEmulator();
@@ -1192,7 +1560,7 @@ public final class TerminalView extends View {
         // to exit the activity.
         if (mEmulator == null && keyCode != KeyEvent.KEYCODE_BACK) return true;
 
-        sendKittyKeyRelease(keyCode);
+        sendKittyKeyRelease(keyCode, event);
 
         if (mClient.onKeyUp(keyCode, event)) {
             invalidate();
@@ -2232,6 +2600,7 @@ public final class TerminalView extends View {
         super.onDetachedFromWindow();
 
         stopSmoothCursorFrame();
+        resetSynchronizedOutput();
 
         if (mTextSelectionCursorController != null) {
             // Might solve the following exception

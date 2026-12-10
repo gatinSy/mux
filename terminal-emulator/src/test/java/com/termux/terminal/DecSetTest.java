@@ -75,4 +75,17 @@ public class DecSetTest extends TerminalTestCase {
 		enterString("\033[?7hhij").assertLinesAre("abh", "ij ", "   ");
 	}
 
+	/** DECSET 2026, synchronized output, holds redraws until the application ends the frame. */
+	public void testSynchronizedOutput() {
+		withTerminalSized(3, 3);
+		assertFalse("Synchronized output should start disabled", mTerminal.isSynchronizedOutputEnabled());
+		enterString("\033[?2026h");
+		assertTrue(mTerminal.isSynchronizedOutputEnabled());
+		enterString("\033[?2026l");
+		assertFalse(mTerminal.isSynchronizedOutputEnabled());
+		enterString("\033[?2026h");
+		mTerminal.reset();
+		assertFalse("Terminal reset() should disable synchronized output", mTerminal.isSynchronizedOutputEnabled());
+	}
+
 }

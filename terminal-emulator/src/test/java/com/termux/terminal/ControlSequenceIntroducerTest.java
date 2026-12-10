@@ -153,6 +153,20 @@ public class ControlSequenceIntroducerTest extends TerminalTestCase {
 
         enterString("\033[<u");
         assertEquals(0, mTerminal.getKittyKeyboardFlags());
+
+        // The main and alternate screens keep independent push/pop stacks.
+        enterString("\033[>1u"); // Main stack: [1].
+        enterString("\033[>3u"); // Main stack: [1, 3].
+        assertEquals(3, mTerminal.getKittyKeyboardFlags());
+        enterString("\033[?1049h");
+        enterString("\033[>8u"); // Alternate stack: [8], the main stack is untouched.
+        assertEquals(8, mTerminal.getKittyKeyboardFlags());
+        enterString("\033[?1049l");
+        enterString("\033[<u"); // Main stack: [1].
+        assertEquals(1, mTerminal.getKittyKeyboardFlags());
+        enterString("\033[?1049h");
+        enterString("\033[<u"); // The alternate stack is now empty, so the flags reset.
+        assertEquals(0, mTerminal.getKittyKeyboardFlags());
     }
 
 }

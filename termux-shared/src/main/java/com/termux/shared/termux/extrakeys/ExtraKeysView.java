@@ -89,8 +89,21 @@ public final class ExtraKeysView extends GridLayout {
          *                   The button may be a {@link ExtraKeyButton#KEY_MACRO} set which can be
          *                   checked with a call to {@link ExtraKeyButton#isMacro()}.
          * @param button The {@link MaterialButton} that was clicked.
+         * @param repeatCount The number of repeats already sent for this press, or 0 for the first.
          */
-        void onExtraKeyButtonClick(View view, ExtraKeyButton buttonInfo, MaterialButton button);
+        void onExtraKeyButtonClick(View view, ExtraKeyButton buttonInfo, MaterialButton button, int repeatCount);
+
+        /**
+         * This is called by {@link ExtraKeysView} when the user stops touching a button, after any
+         * click for it has already been dispatched. Unlike a hardware key, the button itself has no
+         * key up event, so clients can use this to report the end of the key press to the
+         * application. It is also called on {@link android.view.MotionEvent#ACTION_CANCEL}.
+         *
+         * @param view The view that was released.
+         * @param buttonInfo The {@link ExtraKeyButton} for the button that was released.
+         * @param button The {@link MaterialButton} that was released.
+         */
+        void onExtraKeyButtonRelease(View view, ExtraKeyButton buttonInfo, MaterialButton button);
 
         /**
          * This is called by {@link ExtraKeysView} when a button is clicked so that the client
@@ -159,7 +172,7 @@ public final class ExtraKeysView extends GridLayout {
 
     /**
      * The list of keys for which auto repeat of key should be triggered if its extra keys button
-     * is long pressed. This is done by calling {@link IExtraKeysView#onExtraKeyButtonClick(View, ExtraKeyButton, MaterialButton)}
+     * is long pressed. This is done by calling {@link IExtraKeysView#onExtraKeyButtonClick(View, ExtraKeyButton, MaterialButton, int)}
      * every {@link #mLongPressRepeatDelay} seconds after {@link #mLongPressTimeout} has passed.
      * The default keys are defined by {@link ExtraKeysConstants#PRIMARY_REPETITIVE_KEYS}.
      */
@@ -416,7 +429,7 @@ public final class ExtraKeysView extends GridLayout {
 
                 button.setOnClickListener(view -> {
                     performExtraKeyButtonHapticFeedback(view, buttonInfo, button);
-                    onAnyExtraKeyButtonClick(view, buttonInfo, button);
+                    onAnyExtraKeyButtonClick(view, buttonInfo, button, 0);
                 });
 
                 button.setOnTouchListener((view, event) -> {
@@ -445,6 +458,7 @@ public final class ExtraKeysView extends GridLayout {
                         case MotionEvent.ACTION_CANCEL:
                             view.setBackgroundColor(mButtonBackgroundColor);
                             stopScheduledExecutors();
+                            onAnyExtraKeyButtonRelease(view, buttonInfo, button);
                             return true;
 
                         case MotionEvent.ACTION_UP:
@@ -456,12 +470,13 @@ public final class ExtraKeysView extends GridLayout {
                                 if (mPopupWindow != null) {
                                     dismissPopup();
                                     if (buttonInfo.getPopup() != null) {
-                                        onAnyExtraKeyButtonClick(view, buttonInfo.getPopup(), button);
+                                        onAnyExtraKeyButtonClick(view, buttonInfo.getPopup(), button, 0);
                                     }
                                 } else {
                                     view.performClick();
                                 }
                             }
+                            onAnyExtraKeyButtonRelease(view, buttonInfo, button);
                             return true;
 
                         default:
@@ -488,9 +503,14 @@ public final class ExtraKeysView extends GridLayout {
 
 
 
-    public void onExtraKeyButtonClick(View view, ExtraKeyButton buttonInfo, MaterialButton button) {
+    public void onExtraKeyButtonClick(View view, ExtraKeyButton buttonInfo, MaterialButton button, int repeatCount) {
         if (mExtraKeysViewClient != null)
-            mExtraKeysViewClient.onExtraKeyButtonClick(view, buttonInfo, button);
+            mExtraKeysViewClient.onExtraKeyButtonClick(view, buttonInfo, button, repeatCount);
+    }
+
+    public void onExtraKeyButtonRelease(View view, ExtraKeyButton buttonInfo, MaterialButton button) {
+        if (mExtraKeysViewClient != null)
+            mExtraKeysViewClient.onExtraKeyButtonRelease(view, buttonInfo, button);
     }
 
     public void performExtraKeyButtonHapticFeedback(View view, ExtraKeyButton buttonInfo, MaterialButton button) {
@@ -516,7 +536,7 @@ public final class ExtraKeysView extends GridLayout {
 
 
 
-    public void onAnyExtraKeyButtonClick(View view, @NonNull ExtraKeyButton buttonInfo, MaterialButton button) {
+    public void onAnyExtraKeyButtonClick(View view, @NonNull ExtraKeyButton buttonInfo, MaterialButton button, int repeatCount) {
         if (isSpecialButton(buttonInfo)) {
             if (mLongPressCount > 0) return;
             SpecialButtonState state = mSpecialButtons.get(SpecialButton.valueOf(buttonInfo.getKey()));
@@ -527,8 +547,13 @@ public final class ExtraKeysView extends GridLayout {
             if (!state.isActive)
                 state.setIsLocked(false);
         } else {
-            onExtraKeyButtonClick(view, buttonInfo, button);
+            onExtraKeyButtonClick(view, buttonInfo, button, repeatCount);
         }
+    }
+
+    public void onAnyExtraKeyButtonRelease(View view, @NonNull ExtraKeyButton buttonInfo, MaterialButton button) {
+        // Special buttons only toggle client state, so there is no key press to release.
+        if (!isSpecialButton(buttonInfo)) onExtraKeyButtonRelease(view, buttonInfo, button);
     }
 
 
@@ -540,8 +565,9 @@ public final class ExtraKeysView extends GridLayout {
             // Currently, only one (last) repeat key can run at a time. Old ones are stopped.
             mScheduledExecutor = Executors.newSingleThreadScheduledExecutor();
             mScheduledExecutor.scheduleWithFixedDelay(() -> {
+                // The first run is the initial press, the following ones are repeats.
                 mLongPressCount++;
-                onExtraKeyButtonClick(view, buttonInfo, button);
+                onExtraKeyButtonClick(view, buttonInfo, button, mLongPressCount - 1);
             }, mLongPressTimeout, mLongPressRepeatDelay, TimeUnit.MILLISECONDS);
         } else if (isSpecialButton(buttonInfo)) {
             // Lock the key if long pressed by running mSpecialButtonsLongHoldRunnable after

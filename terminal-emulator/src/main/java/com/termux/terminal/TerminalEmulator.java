@@ -218,6 +218,8 @@ public final class TerminalEmulator {
     private static final int DECSET_BIT_LEFTRIGHT_MARGIN_MODE = 1 << 11;
     /** Not really DECSET bit... - http://www.vt100.net/docs/vt510-rm/DECSACE */
     private static final int DECSET_BIT_RECTANGULAR_CHANGEATTRIBUTE = 1 << 12;
+    /** DECSET 2026 - synchronized output, the application batches screen updates into one frame. */
+    private static final int DECSET_BIT_SYNCHRONIZED_OUTPUT = 1 << 13;
 
 
     private String mTitle;
@@ -438,11 +440,12 @@ public final class TerminalEmulator {
     /** Current {@link TextStyle} effect. */
     int mEffect;
 
-    /** Kitty keyboard protocol flags requested by the running application, 0 when disabled. */
-    private int mKittyKeyboardFlags;
-    /** Saved flag sets for the kitty keyboard protocol push/pop stack. */
-    private final int[] mKittyKeyboardStack = new int[8];
-    private int mKittyKeyboardStackSize;
+    /** Kitty keyboard protocol flags per screen, the last stack entry is the active set. */
+    private static final int KITTY_KEYBOARD_STACK_SIZE = 8;
+    private final int[] mKittyKeyboardStackMain = new int[KITTY_KEYBOARD_STACK_SIZE];
+    private final int[] mKittyKeyboardStackAlt = new int[KITTY_KEYBOARD_STACK_SIZE];
+    private int mKittyKeyboardStackSizeMain;
+    private int mKittyKeyboardStackSizeAlt;
 
     /**
      * The number of scrolled lines since last calling {@link #clearScrollCounter()}. Used for moving selection up along
@@ -513,6 +516,8 @@ public final class TerminalEmulator {
                 return DECSET_BIT_MOUSE_PROTOCOL_SGR;
             case 2004:
                 return DECSET_BIT_BRACKETED_PASTE_MODE;
+            case 2026:
+                return DECSET_BIT_SYNCHRONIZED_OUTPUT;
             default:
                 return -1;
             // throw new IllegalArgumentException("Unsupported decset: " + decsetBit);
@@ -1906,7 +1911,7 @@ public final class TerminalEmulator {
                 continueSequence(ESC_CSI_QUESTIONMARK_ARG_DOLLAR);
                 return;
             case 'u': // Kitty keyboard protocol: "${CSI}?u" queries the current flags.
-                mSession.write("\033[?" + mKittyKeyboardFlags + "u");
+                mSession.write("\033[?" + getKittyKeyboardFlags() + "u");
                 break;
             default:
                 parseArg(b);
@@ -2006,6 +2011,9 @@ public final class TerminalEmulator {
             }
             case 2004:
                 // Bracketed paste mode - setting bit is enough.
+                break;
+            case 2026:
+                // Synchronized output - setting bit is enough, the view holds full redraws.
                 break;
             default:
                 unknownParameter(externalBit);
@@ -2125,45 +2133,69 @@ public final class TerminalEmulator {
         }
     }
 
-    /** `${CSI}>${flags}u` - push the current kitty keyboard flags and apply a new set. */
+    /** `${CSI}>${flags}u` - push a new kitty keyboard flag set for the active screen. */
     private void pushKittyKeyboardFlags() {
         final int flags = Math.max(0, getArg(0, 0, false)) & KITTY_KEYBOARD_FLAGS_MASK;
-        if (mKittyKeyboardStackSize < mKittyKeyboardStack.length) {
-            mKittyKeyboardStack[mKittyKeyboardStackSize++] = mKittyKeyboardFlags;
-        } else {
+        final int[] stack = kittyKeyboardStack();
+        int stackSize = getKittyKeyboardStackSize();
+        if (stackSize == stack.length) {
             // Stack full: drop the oldest entry so the most recent state can still be restored.
-            System.arraycopy(mKittyKeyboardStack, 1, mKittyKeyboardStack, 0, mKittyKeyboardStack.length - 1);
-            mKittyKeyboardStack[mKittyKeyboardStack.length - 1] = mKittyKeyboardFlags;
+            System.arraycopy(stack, 1, stack, 0, stack.length - 1);
+            stackSize = stack.length - 1;
         }
-        mKittyKeyboardFlags = flags;
+        stack[stackSize++] = flags;
+        setKittyKeyboardStackSize(stackSize);
         finishSequence();
     }
 
-    /** `${CSI}=${flags};${mode}u` - set, add or remove kitty keyboard flags. */
+    /** `${CSI}=${flags};${mode}u` - set, add or remove kitty keyboard flags for the active screen. */
     private void setKittyKeyboardFlags() {
         final int flags = Math.max(0, getArg(0, 0, false)) & KITTY_KEYBOARD_FLAGS_MASK;
         final int mode = getArg(1, 1, false);
+        final int[] stack = kittyKeyboardStack();
+        int stackSize = getKittyKeyboardStackSize();
+        if (stackSize == 0) {
+            stack[stackSize++] = 0;
+        }
+        final int current = stack[stackSize - 1];
         switch (mode) {
             case 2: // Add the given flags.
-                mKittyKeyboardFlags |= flags;
+                stack[stackSize - 1] = current | flags;
                 break;
             case 3: // Remove the given flags.
-                mKittyKeyboardFlags &= ~flags;
+                stack[stackSize - 1] = current & ~flags;
                 break;
             default: // Replace the current flags.
-                mKittyKeyboardFlags = flags;
+                stack[stackSize - 1] = flags;
                 break;
         }
+        setKittyKeyboardStackSize(stackSize);
         finishSequence();
     }
 
     /** `${CSI}<${count}u` - pop the given number of kitty keyboard flag sets, one by default. */
     private void popKittyKeyboardFlags() {
-        int count = Math.max(1, getArg(0, 1, false));
-        while (count-- > 0 && mKittyKeyboardStackSize > 0) {
-            mKittyKeyboardFlags = mKittyKeyboardStack[--mKittyKeyboardStackSize];
-        }
+        final int count = Math.max(1, getArg(0, 1, false));
+        final int stackSize = getKittyKeyboardStackSize();
+        // Emptying the stack resets the flags, as the active set is read from the stack top.
+        setKittyKeyboardStackSize(Math.max(0, stackSize - Math.min(count, stackSize)));
         finishSequence();
+    }
+
+    private int[] kittyKeyboardStack() {
+        return mScreen == mMainBuffer ? mKittyKeyboardStackMain : mKittyKeyboardStackAlt;
+    }
+
+    private int getKittyKeyboardStackSize() {
+        return mScreen == mMainBuffer ? mKittyKeyboardStackSizeMain : mKittyKeyboardStackSizeAlt;
+    }
+
+    private void setKittyKeyboardStackSize(int size) {
+        if (mScreen == mMainBuffer) {
+            mKittyKeyboardStackSizeMain = size;
+        } else {
+            mKittyKeyboardStackSizeAlt = size;
+        }
     }
 
     private void startEscapeSequence() {
@@ -3250,7 +3282,14 @@ public final class TerminalEmulator {
 
     /** The kitty keyboard protocol flags requested by the running application, 0 when disabled. */
     public int getKittyKeyboardFlags() {
-        return mKittyKeyboardFlags;
+        final int[] stack = kittyKeyboardStack();
+        final int size = getKittyKeyboardStackSize();
+        return size == 0 ? 0 : stack[size - 1];
+    }
+
+    /** Whether the running application batches screen updates with DECSET 2026 synchronized output. */
+    public boolean isSynchronizedOutputEnabled() {
+        return isDecsetInternalBitSet(DECSET_BIT_SYNCHRONIZED_OUTPUT);
     }
 
     private void blockClear(int sx, int sy, int w) {
@@ -3745,8 +3784,8 @@ public final class TerminalEmulator {
         mEffect = 0;
         mUnderlineColor = TextStyle.COLOR_INDEX_FOREGROUND;
         mScreen.setCurrentUnderlineColor(TextStyle.COLOR_INDEX_FOREGROUND);
-        mKittyKeyboardFlags = 0;
-        mKittyKeyboardStackSize = 0;
+        mKittyKeyboardStackSizeMain = 0;
+        mKittyKeyboardStackSizeAlt = 0;
         setDefaultTabStops();
 
         mUseLineDrawingG0 = mUseLineDrawingG1 = false;
